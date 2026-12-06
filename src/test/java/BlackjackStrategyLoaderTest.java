@@ -243,6 +243,20 @@ public class BlackjackStrategyLoaderTest {
         assertTrue(surrenders, "Hard " + playerHand + " vs " + dealerUpcard + " should trigger a surrender");
     }
 
+    @Test
+    public void testLateSurrenderConfigEnablesSurrenderAndReinitializeUpdatesConfig() {
+        GameConfig noSurrConfig = new GameConfig(1, 0, 5, 6, 100, false, false, false);
+        BlackjackStrategyLoader.initialize(noSurrConfig);
+        assertFalse(BlackjackStrategyLoader.getInstance().shouldSurrender("10", "16"),
+                "Surrender must be disabled when both early and late surrender are false");
+
+        // Re-initialize without reflection reset to verify sticky-singleton bug is fixed
+        GameConfig lateSurrConfig = new GameConfig(1, 0, 5, 6, 100, false, true, false);
+        BlackjackStrategyLoader.initialize(lateSurrConfig);
+        assertTrue(BlackjackStrategyLoader.getInstance().shouldSurrender("10", "16"),
+                "Late surrender config must populate surrenderStrategy and update singleton");
+    }
+
     private String getStandardMoveFromRecord(Object recordInstance) throws Exception {
         Method method = recordInstance.getClass().getMethod("standardMove");
         return (String) method.invoke(recordInstance);

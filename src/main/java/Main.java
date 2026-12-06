@@ -20,7 +20,7 @@ public static void main(String[] args) {
     int deckPenetration = 5;
     int shoeSize = 2;
     int numGames = 1000000;
-    boolean earlySurrender = true;
+    boolean earlySurrender = false;
     boolean lateSurrender = false;
     boolean hitSoft17 = false;
 
@@ -29,24 +29,28 @@ public static void main(String[] args) {
         switch (args[i]) {
             case "--players":
             case "-p":
-                numPlayers = Integer.parseInt(args[++i]);
+                numPlayers = parseRequiredInt(args, ++i, "--players");
                 break;
             case "--dummy":
             case "-d":
-                numDummy = Integer.parseInt(args[++i]);
+                numDummy = parseRequiredInt(args, ++i, "--dummy");
                 break;
             case "--penetration":
             case "-pen":
-                deckPenetration = Integer.parseInt(args[++i]);
+                deckPenetration = parseRequiredInt(args, ++i, "--penetration");
                 break;
             case "--shoe":
             case "-s":
-                shoeSize = Integer.parseInt(args[++i]);
+                shoeSize = parseRequiredInt(args, ++i, "--shoe");
+                break;
+            case "--games":
+            case "-g":
+                numGames = parseRequiredInt(args, ++i, "--games");
                 break;
             case "--late-surrender":
             case "-lsurr":
-                // need to handle to accept as next arg early or late
                 lateSurrender = true;
+                earlySurrender = false;
                 break;
             case "--hit-soft-17":
             case "-h17":
@@ -54,13 +58,22 @@ public static void main(String[] args) {
                 break;
             case "--early-surrender":
             case "-esurr":
-                // need to handle to accept as next arg early or late
                 earlySurrender = true;
+                lateSurrender = false;
+                break;
+            case "--no-surrender":
+                earlySurrender = false;
+                lateSurrender = false;
                 break;
             default:
                 System.out.println("Unknown argument: " + args[i]);
                 System.exit(1);
         }
+    }
+
+    if (numPlayers < 0 || numDummy < 0 || (numPlayers == 0 && numDummy == 0) || shoeSize <= 0 || numGames <= 0) {
+        System.err.println("Invalid simulation parameters: shoeSize and numGames must be > 0, and at least one player/dummy bot is required.");
+        System.exit(1);
     }
 
     // 3. Create the immutable config ONCE
@@ -76,4 +89,18 @@ public static void main(String[] args) {
     if (lateSurrender) System.out.println("Late Surrender is on");
     else System.out.println("Late Surrender is off");
     LaunchSimulation.main(config);
+}
+
+private static int parseRequiredInt(String[] args, int index, String flagName) {
+    if (index >= args.length) {
+        System.err.println("Missing integer value after " + flagName);
+        System.exit(1);
+    }
+    try {
+        return Integer.parseInt(args[index]);
+    } catch (NumberFormatException e) {
+        System.err.println("Invalid integer value for " + flagName + ": " + args[index]);
+        System.exit(1);
+        return 0;
+    }
 }

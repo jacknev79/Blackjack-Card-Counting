@@ -111,4 +111,63 @@ public class GameTest {
 
         assertEquals(0, bot.getWinnings(), "Player BJ and Dealer BJ should Push");
     }
+
+    @Test
+    void testOddBetBlackjackPaysExactFractionalAmount() throws Exception {
+        Hand botHand = new Hand(new Card('S', "A"), new Card('H', "K"), 25);
+        bot.addHand(botHand);
+
+        executeResolveRound(20);
+
+        assertEquals(37.5, bot.getWinnings(), 1e-9, "25 bet Blackjack must pay exact 37.5, not truncated 37");
+    }
+
+    @Test
+    void testSplit21PaysOneToOneNotThreeToTwo() throws Exception {
+        Hand splitHand = new Hand(new Card('S', "A"), new Card('H', "K"), 100);
+        splitHand.setFromSplit(true);
+        bot.addHand(splitHand);
+
+        executeResolveRound(20);
+
+        assertEquals(100.0, bot.getWinnings(), 1e-9, "2-card 21 after a split is not a natural Blackjack and must pay 1:1");
+    }
+
+    @Test
+    void testThreeCardSoft21ScoredAs21Not11() {
+        Hand doubledTen = new Hand(new Card('S', "5"), new Card('H', "5"), 100);
+        doubledTen.hit(new Card('D', "A"));
+        assertEquals(21, doubledTen.getScore(), "5 + 5 + A must score as Soft 21, not 11");
+        assertTrue(doubledTen.isSoft(), "5 + 5 + A is a soft 21");
+    }
+
+    @Test
+    void testLateSurrenderTriggersOnlyWhenDealerLacksBlackjack() {
+        // Dealer does NOT have Blackjack (10 + 7 = 17), Player has Hard 16 (10 + 6) -> Late Surrender loses 0.5x bet
+        GameConfig lateSurrConfig = new GameConfig(1, 0, 0, 1, 1, false, true, false);
+        BlackjackStrategyLoader.initialize(lateSurrConfig);
+
+        BlackjackBot playerBot = new BlackjackBot(1);
+        ArrayList<BlackjackBot> table = new ArrayList<>();
+        table.add(playerBot);
+        Game lateSurrGame = new Game(0, table, lateSurrConfig);
+
+        try {
+            java.lang.reflect.Field dealerField = Game.class.getDeclaredField("dealer");
+            dealerField.setAccessible(true);
+            Dealer gameDealer = (Dealer) dealerField.get(lateSurrGame);
+            gameDealer.deck.getDeck().clear();
+            // Drawn via removeLast(): dealer up 10, dealer hole 7, player 10, player 6
+            gameDealer.deck.getDeck().add(new Card('D', "6"));
+            gameDealer.deck.getDeck().add(new Card('S', "10"));
+            gameDealer.deck.getDeck().add(new Card('C', "7"));
+            gameDealer.deck.getDeck().add(new Card('H', "10"));
+        } catch (Exception e) {
+            fail(e);
+        }
+
+        lateSurrGame.runSimulation();
+        assertEquals(-12.5, playerBot.getWinnings(), 1e-9, "Late surrender on $25 bet must lose exactly $12.50");
+        assertTrue(lateSurrGame.getHoursSpentCounting() > 0, "Surrendered round must still count toward hoursSpentCounting");
+    }
 }

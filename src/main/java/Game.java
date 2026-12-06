@@ -5,7 +5,9 @@ public class Game implements Runnable {
     private ArrayList<BlackjackBot> players;
     private int gameId; // Added to identify which game thread is printing
     private double totalWinnings;
+    private double dummyWinnings;
     private int totalHands;
+    private int totalDummyHands;
     private double hoursSpentCounting;
     private int DECK_PENETRATION;
     private int NUM_PLAYERS;
@@ -16,6 +18,7 @@ public class Game implements Runnable {
         // Connect the players to the dealer
         this.dealer = new Dealer(players, config);
         this.totalHands = 0;
+        this.totalDummyHands = 0;
         this.hoursSpentCounting = 0;
         this.NUM_PLAYERS = config.numPlayers();
         this.DECK_PENETRATION = config.deckPenetration() * players.size();
@@ -35,63 +38,99 @@ public class Game implements Runnable {
      * Runs the simulation until the deck reaches the penetration limit.
      */
     public void runSimulation() {
+        int minCardsForRound = (players.size() + 1) * 2;
 
-        while (dealer.deck.getDeck().size() > this.DECK_PENETRATION) {
+        while (dealer.deck.getDeck().size() > this.DECK_PENETRATION
+                && dealer.deck.getDeck().size() >= minCardsForRound) {
             // 1. Dealer deals the initial 2 cards to everyone
             this.dealer.deal();
-            if (dealer.hand.getScore() == 21) {
+            if (dealer.hand == null) {
+                break;
+            }
+            if (dealer.hasBlackjack()) {
+                dealer.revealHoleCard();
                 resolveRound(21);
-                for (Player p : players) {
-                    p.finishRound();
-                }
+                recordHandsAndFinishRound();
                 continue;
             }
 
-            // 2. Each player/bot plays their turn
+            // 2. Process Late Surrender after confirming dealer does not have Blackjack
+            this.dealer.processLateSurrenderPhase();
+
+            // 3. Each player/bot plays their turn
             for (Player p : players) {
                 p.play(this.dealer);
             }
 
-            // 3. Dealer plays their hand and gets final score
-            int dealerScore = this.dealer.play();
+            // 4. Dealer reveals hole card, and plays hand if any live non-Blackjack player hand remains
+            this.dealer.revealHoleCard();
+            int dealerScore;
+            if (hasLiveHandRequiringDealerPlay()) {
+                dealerScore = this.dealer.play();
+            } else {
+                dealerScore = this.dealer.hand.getScore();
+            }
             // System.out.println("Game " + gameId + " | Dealer score: " + dealerScore);
 
-            // 4. Resolve winnings
+            // 5. Resolve winnings
             resolveRound(dealerScore);
 
-            // 5. Cleanup hands for the next round
-            for (BlackjackBot p : players) {
-                if (p.getBotId() >= 0) {
-                    this.totalHands += p.getHands().size();
-                }
-                p.finishRound();
-            }
+            // 6. Cleanup hands for the next round
+            recordHandsAndFinishRound();
         }
 
         // --- END OF SIMULATION FOR THIS GAME ---
         printFinalStats();
     }
 
+    private boolean hasLiveHandRequiringDealerPlay() {
+        for (Player p : players) {
+            for (Hand h : p.getHands()) {
+                if (!isBust(h) && !p.hasBlackjack(h)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void recordHandsAndFinishRound() {
+        for (BlackjackBot p : players) {
+            // Count at least 1 hand per seated player even if they surrendered (hands cleared)
+            int handsPlayed = Math.max(1, p.getHands().size());
+            if (p.getBotId() >= 0) {
+                this.totalHands += handsPlayed;
+            } else {
+                this.totalDummyHands += handsPlayed;
+            }
+            p.finishRound();
+        }
+    }
+
     private void printFinalStats() {
         //System.out.println("--- Game " + gameId + " Ended: Deck low ---");
-        // something wrong here, decreasing hands per hour is increasing EV, not decreasing it.
-        double HANDS_PER_HOUR = Math.max(20, 200 - (20 * players.size()));
-        double totalWinnings = 0;
+        double HANDS_PER_HOUR = Math.max(20.0, 200.0 - (20.0 * players.size()));
+        double countingWinnings = 0;
+        double nonCountingWinnings = 0;
 
         for (BlackjackBot p : players) {
             //System.out.println("Game " + gameId + " | " + p.getName() + " Final Winnings: " + p.winnings);
-            if (p.getBotId() < 0) continue;
-            totalWinnings += p.winnings;
+            if (p.getBotId() < 0) {
+                nonCountingWinnings += p.winnings;
+            } else {
+                countingWinnings += p.winnings;
+            }
         }
-        this.totalWinnings = totalWinnings;
+        this.totalWinnings = countingWinnings;
+        this.dummyWinnings = nonCountingWinnings;
 
-        this.hoursSpentCounting = this.totalHands / HANDS_PER_HOUR;
         if (NUM_PLAYERS > 0) {
-            this.hoursSpentCounting /= NUM_PLAYERS;
+            this.hoursSpentCounting = (this.totalHands / HANDS_PER_HOUR) / NUM_PLAYERS;
+        } else if (!players.isEmpty()) {
+            this.hoursSpentCounting = (this.totalDummyHands / HANDS_PER_HOUR) / players.size();
+        } else {
+            this.hoursSpentCounting = 0;
         }
-        //double averageWinnings = totalWinnings / NUM_PLAYERS;
-      /*  System.out.println("Game " + gameId + " | Average Winnings per bot: " + averageWinnings);
-        System.out.println("----------------------------------------");*/
     }
 
     private void resolveRound(int dealerScore) {
@@ -109,7 +148,7 @@ public class Game implements Runnable {
                     if (dealerBlackJack) {
                         continue;
                     }
-                    p.winnings += (int) (1.5 * h.getBet());
+                    p.winnings += 1.5 * h.getBet();
                 }
                 else if (dealerBlackJack){
                     p.winnings -= h.getBet();
@@ -140,6 +179,10 @@ public class Game implements Runnable {
 
     public double getWinnings() {
         return totalWinnings;
+    }
+
+    public double getDummyWinnings() {
+        return dummyWinnings;
     }
 
     public double getHoursSpentCounting() {

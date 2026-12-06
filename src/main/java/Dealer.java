@@ -125,52 +125,44 @@ public class Dealer {
     }
 
     int play() {
+        revealHoleCard();
         // Keep hitting if total is under 17, OR if it's a soft 17 and H17 rule is active
         while (this.hand.getScore() < 17 || (this.hand.getScore() == 17 && this.h17 && isSoft())) {
-            Card card = this.deck.takeCard();
+            Card card = takeCard();
             if (card == null) break;
             this.hand.hit(card);
-            this.runningCount += cardCount(card);
         }
         return this.hand.getScore();
     }
 
     boolean hasBlackjack() {
         // FIXED: Universal Blackjack check. Hand size must be exactly 2 and score exactly 21.
-        return this.hand.getScore() == 21 && this.hand.getHand().size() == 2;
+        return this.hand != null && this.hand.getScore() == 21 && this.hand.getHand().size() == 2;
     }
 
     public Card takeCard() {
-        if (this.deck.getDeck().isEmpty()) return null;
         Card card = this.deck.takeCard();
+        if (card == null) return null;
         this.runningCount += cardCount(card);
         return card;
     }
 
     private int cardCount(Card c) {
+        if (c == null) return 0;
         if (c.getRank() == 1 || c.getRank() == 10) return -1;
         if (c.getRank() < 7) return 1;
         return 0;
     }
 
     public int getTrueCount() {
-        if (this.deck.getDeck().size() < 52) return runningCount;
-        return runningCount / (this.deck.getDeck().size() / 52);
+        int cardsRemaining = this.deck.getDeck().size();
+        if (cardsRemaining == 0) return runningCount;
+        double decksRemaining = Math.max(0.25, cardsRemaining / 52.0);
+        return (int) Math.floor(runningCount / decksRemaining);
     }
 
     public boolean isSoft() {
-        int hardScore = 0;
-        boolean hasAce = false;
-
-        for (Card card : this.hand.getHand()) {
-            if (card.getRank() == 1) {
-                hasAce = true;
-                hardScore += 1;
-            } else {
-                hardScore += card.getRank();
-            }
-        }
-        return hasAce && (hardScore + 10 <= 21);
+        return this.hand != null && this.hand.isSoft();
     }
 
     public ArrayList<BlackjackBot> getPlayers() {

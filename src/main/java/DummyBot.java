@@ -10,6 +10,7 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public class DummyBot extends BlackjackBot {
     private static final double DEFAULT_RANDOM_PLAY_PROBABILITY = 0.25;
+    private static final int MAX_SPLIT_HANDS = 4;
     private static final int[] BET_OPTIONS = {25, 25, 50, 50, 75, 100, 150};
 
     private final Random random;
@@ -161,6 +162,11 @@ public class DummyBot extends BlackjackBot {
             }
         }
         return false;
+    }
+
+    @Override
+    protected boolean canSplit(Hand hand, Dealer dealer) {
+        return super.canSplit(hand, dealer) && hands.size() < MAX_SPLIT_HANDS;
     }
 
     @Override
