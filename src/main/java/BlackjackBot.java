@@ -20,7 +20,7 @@ import java.util.HashMap;
 
 public class BlackjackBot extends Player {
     private int botId;
-    private final BlackjackStrategyLoader strategy;
+    protected final BlackjackStrategyLoader strategy;
 
     public BlackjackBot(int id) {
         super(";");

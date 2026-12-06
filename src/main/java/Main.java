@@ -20,9 +20,9 @@ public static void main(String[] args) {
     int deckPenetration = 5;
     int shoeSize = 2;
     int numGames = 1000000;
-    boolean earlySurrender = false;
+    boolean earlySurrender = true;
     boolean lateSurrender = false;
-    boolean hitSoft17 = true;
+    boolean hitSoft17 = false;
 
     // 2. Parse arguments
     for (int i = 0; i < args.length; i++) {
