@@ -5,6 +5,8 @@ public class Hand {
     Card hole;
     int bet;
     int score;
+    private boolean fromSplit;
+    private boolean splitAces;
 
     @Override
     public String toString() {
@@ -17,26 +19,51 @@ public class Hand {
         this.card = card;
         this.hole = hole;
         this.bet = bet;
-        hand.add(card);
-        hand.add(hole);
-        score = this.card.getRank() + this.hole.getRank();
-        if (this.card.getRank() == 1 || this.hole.getRank() == 1) score += 10;
+        this.fromSplit = false;
+        this.splitAces = false;
+        if (card != null) {
+            hand.add(card);
+        }
+        if (hole != null) {
+            hand.add(hole);
+        }
+        recalculateScore();
     }
 
     void hit(Card card) {
         if (card == null) return;
         hand.add(card);
+        recalculateScore();
+    }
+
+    private void recalculateScore() {
         int sum = 0;
         boolean ace = false;
         for (int i = 0; i != hand.size(); i++){
-            int num = hand.get(i).getRank();
+            Card c = hand.get(i);
+            if (c == null) continue;
+            int num = c.getRank();
             if (num == 1) {
                 ace = true;
             }
             sum += num;
         }
-        if (ace && sum < 11) sum += 10;
+        if (ace && sum <= 11) sum += 10;
         score = sum;
+    }
+
+    public boolean isSoft() {
+        int hardSum = 0;
+        boolean hasAce = false;
+        for (Card c : hand) {
+            if (c == null) continue;
+            int num = c.getRank();
+            if (num == 1) {
+                hasAce = true;
+            }
+            hardSum += num;
+        }
+        return hasAce && hardSum <= 11;
     }
 
     public int getScore() {
@@ -49,6 +76,30 @@ public class Hand {
 
     void replaceHoleCard(Card newCard){
         this.hole = newCard;
+        this.hand.clear();
+        if (this.card != null) {
+            this.hand.add(this.card);
+        }
+        if (newCard != null) {
+            this.hand.add(newCard);
+        }
+        recalculateScore();
+    }
+
+    public boolean isFromSplit() {
+        return fromSplit;
+    }
+
+    public void setFromSplit(boolean fromSplit) {
+        this.fromSplit = fromSplit;
+    }
+
+    public boolean isSplitAces() {
+        return splitAces;
+    }
+
+    public void setSplitAces(boolean splitAces) {
+        this.splitAces = splitAces;
     }
 
     public Card getCard() {

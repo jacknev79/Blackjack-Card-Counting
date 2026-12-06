@@ -10,7 +10,6 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 public class DummyBot extends BlackjackBot {
     private static final double DEFAULT_RANDOM_PLAY_PROBABILITY = 0.25;
-    private static final int MAX_SPLIT_HANDS = 4;
     private static final int[] BET_OPTIONS = {25, 25, 50, 50, 75, 100, 150};
 
     private final Random random;
@@ -54,7 +53,7 @@ public class DummyBot extends BlackjackBot {
         for (int i = 0; i < hands.size(); i++) {
             Hand hand = hands.get(i);
 
-            while (hand.getScore() < 21) {
+            while (hand.getScore() < 21 && !hand.isSplitAces()) {
                 if (shouldPlayRandomly()) {
                     String randomMove = chooseRandomMove(hand, dealer);
                     if ("split".equals(randomMove)) {
@@ -93,7 +92,7 @@ public class DummyBot extends BlackjackBot {
         ArrayList<String> legalMoves = new ArrayList<>(4);
         legalMoves.add("H");
         legalMoves.add("S");
-        if (hand.getHand().size() == 2) {
+        if (hand.getHand().size() == 2 && !hand.isFromSplit()) {
             legalMoves.add("D");
         }
         if (canSplit(hand, dealer)) {
@@ -106,8 +105,11 @@ public class DummyBot extends BlackjackBot {
         String move = null;
         int scoreWithoutFirstAce = getScoresExceptFirstAce(hand);
 
-        if (isSoft(hand) && scoreWithoutFirstAce >= 2 && scoreWithoutFirstAce <= 9) {
-            if (strategy.getSoftStrategy().get(upcardKey) != null) {
+        if (isSoft(hand)) {
+            if (scoreWithoutFirstAce == 1) {
+                move = "H";
+            } else if (scoreWithoutFirstAce >= 2 && scoreWithoutFirstAce <= 9
+                    && strategy.getSoftStrategy().get(upcardKey) != null) {
                 move = strategy.getSoftStrategy().get(upcardKey).get(String.valueOf(scoreWithoutFirstAce));
             }
         } else {
@@ -139,44 +141,26 @@ public class DummyBot extends BlackjackBot {
             hand.hit(card);
             return true;
         } else if ("D".equals(move)) {
-            Card card = dealer.takeCard();
-            if (card == null) {
-                return false;
-            }
-            if (hand.getHand().size() == 2) {
+            if (hand.getHand().size() == 2 && !hand.isFromSplit()) {
+                Card card = dealer.takeCard();
+                if (card == null) {
+                    return false;
+                }
                 hand.hit(card);
                 hand.bet *= 2;
                 return false;
+            } else if (hand.getScore() >= 18) {
+                return false;
             } else {
+                Card card = dealer.takeCard();
+                if (card == null) {
+                    return false;
+                }
                 hand.hit(card);
                 return true;
             }
         }
         return false;
-    }
-
-    private boolean canSplit(Hand hand, Dealer dealer) {
-        return isSplittable(hand)
-                && hands.size() < MAX_SPLIT_HANDS
-                && dealer.deck.getDeck().size() >= 2;
-    }
-
-    @Override
-    boolean isSplittable(Hand hand) {
-        if (hand.getHole() == null || hand.getCard() == null) return false;
-        return hand.getHand().size() == 2 && hand.getCard().getRank() == hand.getHole().getRank();
-    }
-
-    @Override
-    public void split(Hand hand, Card card, Card holeCard) {
-        if (card == null || holeCard == null) return;
-        Hand newHand = new Hand(hand.getHole(), card, hand.getBet());
-        Hand updatedOriginal = new Hand(hand.getCard(), holeCard, hand.getBet());
-        int idx = this.hands.indexOf(hand);
-        if (idx >= 0) {
-            this.hands.set(idx, updatedOriginal);
-        }
-        this.hands.add(newHand);
     }
 
     @Override

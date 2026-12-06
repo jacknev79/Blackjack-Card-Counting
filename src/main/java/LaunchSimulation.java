@@ -10,7 +10,7 @@ public class LaunchSimulation {
 
         int NUM_PLAYERS = config.numPlayers();
         int NUM_GAMES = config.numGames();
-        int NUM_DUMMY = 3;
+        int NUM_DUMMY = config.numDummy();
 
         // 1. Thread-safe storage: Every index is accessed by exactly one game ID
         double[] allAverageWinnings = new double[NUM_GAMES];
@@ -25,6 +25,9 @@ public class LaunchSimulation {
             ArrayList<BlackjackBot> players = new ArrayList<>();
             for (int j = 1; j <= NUM_PLAYERS; j++) {
                 players.add(new BlackjackBot(j));
+            }
+            for (int j = 1; j <= NUM_DUMMY; j++) {
+                players.add(new DummyBot(-j));
             }
 
             Game game = new Game(i, players, config);

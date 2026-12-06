@@ -1,6 +1,6 @@
 /*
 Aces are dealt with by treating as value = 1, and if an ace exists
-in a hand and hand.score < 11, 10 points are added to hand.score.
+in a hand and hand.score <= 11, 10 points are added to hand.score.
 */
 
 import java.util.Objects;
@@ -17,7 +17,12 @@ public class Card {
     @Override
     public boolean equals(Object o) {
         if (!(o instanceof Card card)) return false;
-        return Objects.equals(rank, card.rank);
+        return suit == card.suit && Objects.equals(rank, card.rank);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(suit, rank);
     }
 
     public Card(char suit, String rank) {

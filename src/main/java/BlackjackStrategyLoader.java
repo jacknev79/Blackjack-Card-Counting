@@ -11,7 +11,7 @@ public class BlackjackStrategyLoader {
     private static record ParsedMoveResult(String standardMove, boolean shouldSurrender) {}
 
     // The single cached instance
-    private static BlackjackStrategyLoader instance;
+    private static volatile BlackjackStrategyLoader instance;
 
     private final GameConfig config;
 
@@ -45,10 +45,8 @@ public class BlackjackStrategyLoader {
      * 2. Main Thread Initialization Point.
      * Call this ONCE at simulation startup before spawning any threads.
      */
-    public static void initialize(GameConfig config) {
-        if (instance == null) {
-            instance = new BlackjackStrategyLoader(config);
-        }
+    public static synchronized void initialize(GameConfig config) {
+        instance = new BlackjackStrategyLoader(config);
     }
 
     /**
@@ -94,7 +92,7 @@ public class BlackjackStrategyLoader {
         boolean shouldSurrender = false;
 
         // Verify global surrender permission before looking at specific table constraints
-        if (config.earlySurrender()) {
+        if (config.earlySurrender() || config.lateSurrender()) {
             if (hasUniversalSurrender) {
                 shouldSurrender = true;
             } else if (hasH17OnlySurrender && config.hitSoft17()) {
@@ -145,7 +143,7 @@ public class BlackjackStrategyLoader {
         addDev(4, "10", "15", "S");
         addDev(4, "6", "20", "split");
         addDev(4, "10", "10", "D");
-        addDev(4, "A", "10", "D");
+        addDev(4, "1", "10", "D");
 
         // True Count 5
         addDev(5, "5", "20", "split");

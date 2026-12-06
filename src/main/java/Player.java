@@ -4,7 +4,7 @@ import java.util.Scanner;
 public class Player {
     protected static Scanner inp = new Scanner(System.in);
     ArrayList<Hand> hands;
-    int winnings;
+    double winnings;
     String name;
     int bet;
 
@@ -24,13 +24,14 @@ public class Player {
     }
 
     void play(Dealer dealer) {
-        if (hasBlackjack(hands.getFirst())){
+        if (!hands.isEmpty() && hasBlackjack(hands.getFirst())){
             System.out.println("BlackJack! Hand wins!");
-            this.winnings += (int) (1.5 * hands.getFirst().bet);
+            return;
         }
-        for (Hand hand : hands) {
+        for (int i = 0; i < hands.size(); i++) {
+            Hand hand = hands.get(i);
             System.out.println("Your hand is: " + hand);
-            while (hand.getScore() < 21) {
+            while (hand.getScore() < 21 && !hand.isSplitAces()) {
                 System.out.println(this.name + " Please enter your next move:");
                 String move = inp.next();
                 move = move.toLowerCase();
@@ -39,15 +40,25 @@ public class Player {
                 if (move.equals("stand") || move.equals("stick")) {
                     break;
                 } else if (move.equals("hit")) {
-                    hand.hit(dealer.deck.takeCard());
-                } else if (move.equals("double") && hand.getHand().size() == 2){
-                    hand.hit(dealer.deck.takeCard());
+                    Card drawn = dealer.takeCard();
+                    if (drawn == null) break;
+                    hand.hit(drawn);
+                } else if (move.equals("double") && hand.getHand().size() == 2 && !hand.isFromSplit()){
+                    Card drawn = dealer.takeCard();
+                    if (drawn == null) break;
+                    hand.hit(drawn);
                     hand.bet *= 2;
                     break;
-                } else if (move.equals("split") && hand.getCard() == hand.getHole()) {//creates a new hand with card1 = this.holecard and
+                } else if (move.equals("split")
+                        && hand.getCard() != null
+                        && hand.getHole() != null
+                        && hand.getHand().size() == 2
+                        && !hand.isSplitAces()
+                        && hand.getCard().getRank() == hand.getHole().getRank()
+                        && dealer.deck.getDeck().size() >= 2) {//creates a new hand with card1 = this.holecard and
                     //card2 = arg2. arg3 = replacement card for this.holecard.
                     //new card is then appended to hands list.
-                    split(hand, dealer.deck.takeCard(), dealer.deck.takeCard());
+                    split(hand, dealer.takeCard(), dealer.takeCard());
                 }
                 else{
                     System.out.println("Please enter a valid move!");
@@ -64,13 +75,18 @@ public class Player {
     }
 
     public boolean hasBlackjack(Hand hand){
-        if (hand.getScore() == 21) return true;
-        return false;
+        return hand.getScore() == 21 && hand.getHand().size() == 2 && !hand.isFromSplit();
     }
     public void split(Hand hand, Card card, Card holeCard){
+        if (card == null || holeCard == null) return;
+        boolean splittingAces = hand.getCard() != null && hand.getCard().getRank() == 1;
         Hand newHand = new Hand(hand.getHole(), card, hand.getBet());
-        this.hands.add(newHand);
+        newHand.setFromSplit(true);
+        newHand.setSplitAces(splittingAces);
         hand.replaceHoleCard(holeCard);
+        hand.setFromSplit(true);
+        hand.setSplitAces(splittingAces);
+        this.hands.add(newHand);
     }
 
     public void addHand(Hand hand){
@@ -79,7 +95,7 @@ public class Player {
 
     public void finishRound() { this.hands.clear();}
 
-    public int getWinnings() {
+    public double getWinnings() {
         return winnings;
     }
 

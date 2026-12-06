@@ -104,7 +104,9 @@ public class BlackjackBot extends Player {
                 if (move.equals("S")) {
                     break;
                 } else if (move.equals("H")) {
-                    hand.hit(dealer.takeCard());
+                    Card card = dealer.takeCard();
+                    if (card == null) break;
+                    hand.hit(card);
                     // if gotten null card, deck is empty!
                     /*if (hand.getHand().getLast() == null) {
                         hand.getHand().removeLast();
@@ -112,14 +114,16 @@ public class BlackjackBot extends Player {
                     }*/
                 } else if (move.equals("D")) {
                     // Standard Double Down: Hit once and force stand
+                    Card card = dealer.takeCard();
+                    if (card == null) break;
                     if (hand.getHand().size() == 2) {
-                        hand.hit(dealer.takeCard());
+                        hand.hit(card);
                         hand.bet *= 2;
                         break;
                     }
                     else {
                         // Cannot double after hitting; default to Hit
-                        hand.hit(dealer.takeCard());
+                        hand.hit(card);
                     }
 
                 }

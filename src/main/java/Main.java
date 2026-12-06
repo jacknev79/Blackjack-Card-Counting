@@ -31,6 +31,10 @@ public static void main(String[] args) {
             case "-p":
                 numPlayers = Integer.parseInt(args[++i]);
                 break;
+            case "--dummy":
+            case "-d":
+                numDummy = Integer.parseInt(args[++i]);
+                break;
             case "--penetration":
             case "-pen":
                 deckPenetration = Integer.parseInt(args[++i]);
@@ -64,7 +68,7 @@ public static void main(String[] args) {
 
     BlackjackStrategyLoader.initialize(config);
 
-    System.out.println("Starting Simulation of " + numGames +  " Games, with " + numPlayers + " players and " + shoeSize + " Decks per shoe");
+    System.out.println("Starting Simulation of " + numGames +  " Games, with " + numPlayers + " players, " + numDummy + " dummy bots, and " + shoeSize + " Decks per shoe");
     if (hitSoft17) System.out.println("HitSoft17 is on");
     else System.out.println("StandSoft17 is on");
     if (earlySurrender) System.out.println("EarlySurrender is on");

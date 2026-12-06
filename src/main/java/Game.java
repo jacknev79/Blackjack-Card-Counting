@@ -18,7 +18,7 @@ public class Game implements Runnable {
         this.totalHands = 0;
         this.hoursSpentCounting = 0;
         this.NUM_PLAYERS = config.numPlayers();
-        this.DECK_PENETRATION = config.deckPenetration() * NUM_PLAYERS;
+        this.DECK_PENETRATION = config.deckPenetration() * players.size();
     }
 
     // This method is required by the Runnable interface
@@ -60,8 +60,10 @@ public class Game implements Runnable {
             resolveRound(dealerScore);
 
             // 5. Cleanup hands for the next round
-            for (Player p : players) {
-                this.totalHands += p.getHands().size();
+            for (BlackjackBot p : players) {
+                if (p.getBotId() >= 0) {
+                    this.totalHands += p.getHands().size();
+                }
                 p.finishRound();
             }
         }
@@ -73,7 +75,7 @@ public class Game implements Runnable {
     private void printFinalStats() {
         //System.out.println("--- Game " + gameId + " Ended: Deck low ---");
         // something wrong here, decreasing hands per hour is increasing EV, not decreasing it.
-        double HANDS_PER_HOUR = 200 - (20 * NUM_PLAYERS);
+        double HANDS_PER_HOUR = Math.max(20, 200 - (20 * players.size()));
         double totalWinnings = 0;
 
         for (BlackjackBot p : players) {
@@ -84,7 +86,9 @@ public class Game implements Runnable {
         this.totalWinnings = totalWinnings;
 
         this.hoursSpentCounting = this.totalHands / HANDS_PER_HOUR;
-        this.hoursSpentCounting /= NUM_PLAYERS;
+        if (NUM_PLAYERS > 0) {
+            this.hoursSpentCounting /= NUM_PLAYERS;
+        }
         //double averageWinnings = totalWinnings / NUM_PLAYERS;
       /*  System.out.println("Game " + gameId + " | Average Winnings per bot: " + averageWinnings);
         System.out.println("----------------------------------------");*/
