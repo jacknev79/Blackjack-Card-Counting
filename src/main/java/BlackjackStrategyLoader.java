@@ -1,5 +1,6 @@
 // should refactor to remove surrender parsing/ setup from this class.
 // should instead be in own SetupSurrender class.
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashMap;
@@ -8,7 +9,12 @@ import java.util.Properties;
 public class BlackjackStrategyLoader {
 
     // Helper class to return multiple pieces of data from the parser
-    private static record ParsedMoveResult(String standardMove, boolean shouldSurrender) {}
+    public static record ParsedMoveResult(String standardMove, boolean shouldSurrender) {}
+
+    @FunctionalInterface
+    interface ResourceStreamSupplier {
+        InputStream open(String resourcePath) throws IOException;
+    }
 
     // The single cached instance
     private static volatile BlackjackStrategyLoader instance;
@@ -39,6 +45,9 @@ public class BlackjackStrategyLoader {
 
         // Populate the deviations array
         initializeDeviations();
+
+        // Apply composable rule overlays (DAS/NDAS, Double-On restrictions)
+        applyRuleOverlays();
     }
 
     /**
@@ -46,6 +55,9 @@ public class BlackjackStrategyLoader {
      * Call this ONCE at simulation startup before spawning any threads.
      */
     public static synchronized void initialize(GameConfig config) {
+        if (config == null) {
+            throw new IllegalArgumentException("GameConfig must not be null.");
+        }
         instance = new BlackjackStrategyLoader(config);
     }
 
@@ -64,6 +76,9 @@ public class BlackjackStrategyLoader {
      * Prevents NullPointerExceptions from unboxing missing values.
      */
     public boolean shouldSurrender(String dealerUpcard, String playerTotal) {
+        if (dealerUpcard == null || playerTotal == null) {
+            return false;
+        }
         HashMap<String, Boolean> innerMap = surrenderStrategy.get(dealerUpcard);
         if (innerMap == null) {
             return false;
@@ -80,6 +95,9 @@ public class BlackjackStrategyLoader {
      * "S | H | SURR_H17" -> S17 is S, H17 is H, but surrenders ONLY on H17.
      */
     private ParsedMoveResult parseMove(String rawValue) {
+        if (rawValue == null) {
+            return new ParsedMoveResult("", false);
+        }
         String[] parts = rawValue.split("\\|");
         for (int i = 0; i < parts.length; i++) {
             parts[i] = parts[i].trim();
@@ -167,12 +185,14 @@ public class BlackjackStrategyLoader {
         System.out.println("Global Strategy Loader Initialized.");
     }
 
-    private HashMap<String, HashMap<String, String>> loadCategory(String categoryName) {
+    HashMap<String, HashMap<String, String>> loadCategory(String categoryName) {
         HashMap<String, HashMap<String, String>> categoryMap = new HashMap<>();
         String[] dealerUpcards = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
 
         for (String upcard : dealerUpcards) {
-            String resourcePath = "/" + categoryName + "/" + upcard + ".properties";
+            String resourcePath = (categoryName == null || categoryName.isBlank())
+                    ? ""
+                    : "/" + categoryName.trim() + "/" + upcard + ".properties";
             HashMap<String, String> handMovesMap = loadPropertiesFromClasspath(resourcePath, upcard);
 
             // FIX: We now ALWAYS put the upcard in the category map, even if handMovesMap is empty.
@@ -182,38 +202,161 @@ public class BlackjackStrategyLoader {
         return categoryMap;
     }
 
-    private HashMap<String, String> loadPropertiesFromClasspath(String resourcePath, String dealerUpcardKey) {
+    static InputStream openResourceStream(String resourcePath) throws FileNotFoundException {
+        if (resourcePath == null || resourcePath.isBlank()) {
+            throw new FileNotFoundException("Strategy resource path must not be null or blank: " + resourcePath);
+        }
+        InputStream is = BlackjackStrategyLoader.class.getResourceAsStream(resourcePath);
+        if (is == null) {
+            throw new FileNotFoundException("Strategy properties file does not exist on classpath: " + resourcePath);
+        }
+        return is;
+    }
+
+    HashMap<String, String> loadPropertiesFromClasspathOrThrow(String resourcePath, String dealerUpcardKey) throws IOException {
+        try (InputStream is = openResourceStream(resourcePath)) {
+            return loadPropertiesFromStreamOrThrow(is, resourcePath, dealerUpcardKey);
+        }
+    }
+
+    HashMap<String, String> loadPropertiesFromStreamOrThrow(InputStream is, String resourcePath, String dealerUpcardKey) throws IOException {
+        if (is == null) {
+            throw new FileNotFoundException("Strategy input stream is null for resource: " + resourcePath);
+        }
+
         HashMap<String, String> movesMap = new HashMap<>();
         Properties properties = new Properties();
 
-        surrenderStrategy.putIfAbsent(dealerUpcardKey, new HashMap<>());
-        HashMap<String, Boolean> dealerSurrenderMap = surrenderStrategy.get(dealerUpcardKey);
+        HashMap<String, Boolean> dealerSurrenderMap = null;
+        if (dealerUpcardKey != null) {
+            surrenderStrategy.putIfAbsent(dealerUpcardKey, new HashMap<>());
+            dealerSurrenderMap = surrenderStrategy.get(dealerUpcardKey);
+        }
 
-        try (InputStream is = BlackjackStrategyLoader.class.getResourceAsStream(resourcePath)) {
-            if (is == null) {
-                // Return the empty map safely if file is not found
-                return movesMap;
+        properties.load(is);
+        for (String handScoreKey : properties.stringPropertyNames()) {
+            String moveValue = properties.getProperty(handScoreKey);
+            if (moveValue == null) {
+                continue;
+            }
+            int commentIndex = moveValue.indexOf('#');
+            String cleanValue = (commentIndex >= 0 ? moveValue.substring(0, commentIndex) : moveValue).trim();
+            if (cleanValue.isEmpty()) {
+                continue;
             }
 
-            properties.load(is);
-            for (String handScoreKey : properties.stringPropertyNames()) {
-                String moveValue = properties.getProperty(handScoreKey);
-                String cleanValue = moveValue.split("#")[0].trim();
+            ParsedMoveResult parsedResult = parseMove(cleanValue);
+            movesMap.put(handScoreKey, parsedResult.standardMove());
 
-                ParsedMoveResult parsedResult = parseMove(cleanValue);
-                movesMap.put(handScoreKey, parsedResult.standardMove());
-
-                if (parsedResult.shouldSurrender() || !dealerSurrenderMap.containsKey(handScoreKey)) {
-                    dealerSurrenderMap.put(handScoreKey, parsedResult.shouldSurrender());
-                }
+            if (dealerSurrenderMap != null
+                    && (parsedResult.shouldSurrender() || !dealerSurrenderMap.containsKey(handScoreKey))) {
+                dealerSurrenderMap.put(handScoreKey, parsedResult.shouldSurrender());
             }
-        } catch (IOException e) {
-            System.err.println("Failed to read properties file at: " + resourcePath + " due to: " + e.getMessage());
         }
         return movesMap;
     }
 
+    private HashMap<String, String> loadPropertiesFromClasspath(String resourcePath, String dealerUpcardKey) {
+        return loadProperties(resourcePath, dealerUpcardKey, BlackjackStrategyLoader::openResourceStream);
+    }
+
+    HashMap<String, String> loadProperties(String resourcePath, String dealerUpcardKey, ResourceStreamSupplier streamSupplier) {
+        if (dealerUpcardKey != null) {
+            surrenderStrategy.putIfAbsent(dealerUpcardKey, new HashMap<>());
+        }
+
+        try {
+            if (resourcePath == null || resourcePath.isBlank()) {
+                throw new FileNotFoundException("Strategy resource path must not be null or blank: " + resourcePath);
+            }
+            if (streamSupplier == null) {
+                throw new FileNotFoundException("Strategy stream supplier is null for resource: " + resourcePath);
+            }
+            try (InputStream is = streamSupplier.open(resourcePath)) {
+                return loadPropertiesFromStreamOrThrow(is, resourcePath, dealerUpcardKey);
+            }
+        } catch (FileNotFoundException e) {
+            System.err.println("Strategy file not found at: " + resourcePath + " due to: " + e.getMessage());
+            return new HashMap<>();
+        } catch (IOException e) {
+            System.err.println("Failed to read properties file at: " + resourcePath + " due to: " + e.getMessage());
+            return new HashMap<>();
+        }
+    }
+
+    /**
+     * Applies rule-dependent Basic Strategy & deviation overlays on top of the 30 base .properties files.
+     * Scoped strictly to explicit rule flags (DAS/NDAS and Double-On restrictions).
+     */
+    private void applyRuleOverlays() {
+        applyDasSplitOverlay();
+        applyDoubleRuleOverlay();
+    }
+
+    private void applyDasSplitOverlay() {
+        if (config.doubleAfterSplit()) {
+            // DAS enables splitting 4,4 vs 5/6 and keeps 2,2/3,3 vs 2/3 & 6,6 vs 2 as split
+            setSplitMove("5", "4", "split");
+            setSplitMove("6", "4", "split");
+            setSplitMove("2", "2", "split");
+            setSplitMove("3", "2", "split");
+            setSplitMove("2", "3", "split");
+            setSplitMove("3", "3", "split");
+            setSplitMove("2", "6", "split");
+        } else {
+            // NDAS: do not split 2,2 or 3,3 vs 2/3, 4,4 vs 5/6, or 6,6 vs 2
+            setSplitMove("5", "4", "dont_split");
+            setSplitMove("6", "4", "dont_split");
+            setSplitMove("2", "2", "dont_split");
+            setSplitMove("3", "2", "dont_split");
+            setSplitMove("2", "3", "dont_split");
+            setSplitMove("3", "3", "dont_split");
+            setSplitMove("2", "6", "dont_split");
+        }
+    }
+
+    private void setSplitMove(String dealerUpcard, String pairRank, String move) {
+        HashMap<String, String> dealerMap = splitStrategy.get(dealerUpcard);
+        if (dealerMap != null) {
+            dealerMap.put(pairRank, move);
+        }
+    }
+
+    private void applyDoubleRuleOverlay() {
+        GameConfig.DoubleRule rule = config.doubleRule();
+        if (rule == GameConfig.DoubleRule.ANY) {
+            return;
+        }
+
+        // Under 9-11 or 10-11, soft doubles are disallowed: Soft 18+ (key >= 7) stands (Ds), Soft 13-17 hits (Dh)
+        for (HashMap<String, String> upcardMap : softStrategy.values()) {
+            for (String nonAceKey : upcardMap.keySet()) {
+                if ("D".equals(upcardMap.get(nonAceKey))) {
+                    int nonAceVal = Integer.parseInt(nonAceKey);
+                    upcardMap.put(nonAceKey, nonAceVal >= 7 ? "S" : "H");
+                }
+            }
+        }
+
+        // Under 10-11, doubling on hard 9 is also disallowed (falls back to Hit)
+        if (rule == GameConfig.DoubleRule.TEN_TO_ELEVEN) {
+            for (HashMap<String, String> upcardMap : hardStrategy.values()) {
+                if ("D".equals(upcardMap.get("9"))) {
+                    upcardMap.put("9", "H");
+                }
+            }
+            for (HashMap<String, HashMap<String, String>> tcMap : deviationStrategies) {
+                for (HashMap<String, String> upcardMap : tcMap.values()) {
+                    if ("D".equals(upcardMap.get("9"))) {
+                        upcardMap.put("9", "H");
+                    }
+                }
+            }
+        }
+    }
+
     // Getters
+    public GameConfig getConfig() { return config; }
     public HashMap<String, HashMap<String, String>> getHardStrategy() { return hardStrategy; }
     public HashMap<String, HashMap<String, String>> getSoftStrategy() { return softStrategy; }
     public HashMap<String, HashMap<String, String>> getSplitStrategy() { return splitStrategy; }

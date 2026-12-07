@@ -50,11 +50,21 @@ public class DummyBot extends BlackjackBot {
     @Override
     public void play(Dealer dealer) {
         String upcardKey = String.valueOf(dealer.upCard());
+        GameConfig config = dealer.getConfig();
 
         for (int i = 0; i < hands.size(); i++) {
             Hand hand = hands.get(i);
 
-            while (hand.getScore() < 21 && !hand.isSplitAces()) {
+            while (hand.getScore() < 21) {
+                if (hand.isSplitAces() && !config.hitSplitAces()) {
+                    if (config.resplitAces() && canSplit(hand, dealer)) {
+                        split(hand, dealer.takeCard(), dealer.takeCard());
+                        hand = hands.get(i);
+                        continue;
+                    }
+                    break;
+                }
+
                 if (shouldPlayRandomly()) {
                     String randomMove = chooseRandomMove(hand, dealer);
                     if ("split".equals(randomMove)) {
@@ -93,7 +103,7 @@ public class DummyBot extends BlackjackBot {
         ArrayList<String> legalMoves = new ArrayList<>(4);
         legalMoves.add("H");
         legalMoves.add("S");
-        if (hand.getHand().size() == 2 && !hand.isFromSplit()) {
+        if (canDoubleHand(hand, dealer.getConfig())) {
             legalMoves.add("D");
         }
         if (canSplit(hand, dealer)) {
@@ -142,7 +152,7 @@ public class DummyBot extends BlackjackBot {
             hand.hit(card);
             return true;
         } else if ("D".equals(move)) {
-            if (hand.getHand().size() == 2 && !hand.isFromSplit()) {
+            if (canDoubleHand(hand, dealer.getConfig())) {
                 Card card = dealer.takeCard();
                 if (card == null) {
                     return false;
@@ -166,7 +176,13 @@ public class DummyBot extends BlackjackBot {
 
     @Override
     protected boolean canSplit(Hand hand, Dealer dealer) {
-        return super.canSplit(hand, dealer) && hands.size() < MAX_SPLIT_HANDS;
+        GameConfig config = dealer.getConfig();
+        int effectiveMaxSplits = (config.maxSplits() > 0)
+                ? Math.min(MAX_SPLIT_HANDS, config.maxSplits())
+                : MAX_SPLIT_HANDS;
+        return isSplittable(hand, config)
+                && hands.size() < effectiveMaxSplits
+                && dealer.deck.getDeck().size() >= 2;
     }
 
     @Override

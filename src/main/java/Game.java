@@ -1,8 +1,11 @@
 import java.util.ArrayList;
 
 public class Game implements Runnable {
+    public static final int CSM_ROUNDS_PER_GAME = 50;
+
     private Dealer dealer;
     private ArrayList<BlackjackBot> players;
+    private final GameConfig config;
     private int gameId; // Added to identify which game thread is printing
     private double totalWinnings;
     private double dummyWinnings;
@@ -15,13 +18,14 @@ public class Game implements Runnable {
     public Game(int gameId, ArrayList<BlackjackBot> players, GameConfig config) {
         this.gameId = gameId;
         this.players = players;
+        this.config = config;
         // Connect the players to the dealer
         this.dealer = new Dealer(players, config);
         this.totalHands = 0;
         this.totalDummyHands = 0;
         this.hoursSpentCounting = 0;
         this.NUM_PLAYERS = config.numPlayers();
-        this.DECK_PENETRATION = config.deckPenetration() * players.size();
+        this.DECK_PENETRATION = config.cutCardThreshold();
     }
 
     // This method is required by the Runnable interface
@@ -35,13 +39,13 @@ public class Game implements Runnable {
     }
 
     /**
-     * Runs the simulation until the deck reaches the penetration limit.
+     * Runs the simulation until the deck reaches the penetration limit (or fixed CSM rounds).
      */
     public void runSimulation() {
         int minCardsForRound = (players.size() + 1) * 2;
+        int roundsPlayed = 0;
 
-        while (dealer.deck.getDeck().size() > this.DECK_PENETRATION
-                && dealer.deck.getDeck().size() >= minCardsForRound) {
+        while (shouldContinueShoe(roundsPlayed, minCardsForRound)) {
             // 1. Dealer deals the initial 2 cards to everyone
             this.dealer.deal();
             if (dealer.hand == null) {
@@ -51,6 +55,10 @@ public class Game implements Runnable {
                 dealer.revealHoleCard();
                 resolveRound(21);
                 recordHandsAndFinishRound();
+                roundsPlayed++;
+                if (config.csm()) {
+                    this.dealer.resetShoeForCsm();
+                }
                 continue;
             }
 
@@ -77,10 +85,24 @@ public class Game implements Runnable {
 
             // 6. Cleanup hands for the next round
             recordHandsAndFinishRound();
+            roundsPlayed++;
+            if (config.csm()) {
+                this.dealer.resetShoeForCsm();
+            }
         }
 
         // --- END OF SIMULATION FOR THIS GAME ---
         printFinalStats();
+    }
+
+    private boolean shouldContinueShoe(int roundsPlayed, int minCardsForRound) {
+        if (dealer.deck.getDeck().size() < minCardsForRound) {
+            return false;
+        }
+        if (config.csm()) {
+            return roundsPlayed < CSM_ROUNDS_PER_GAME;
+        }
+        return dealer.deck.getDeck().size() > this.DECK_PENETRATION;
     }
 
     private boolean hasLiveHandRequiringDealerPlay() {
@@ -148,7 +170,7 @@ public class Game implements Runnable {
                     if (dealerBlackJack) {
                         continue;
                     }
-                    p.winnings += 1.5 * h.getBet();
+                    p.winnings += config.blackjackPayout().multiplier() * h.getBet();
                 }
                 else if (dealerBlackJack){
                     p.winnings -= h.getBet();

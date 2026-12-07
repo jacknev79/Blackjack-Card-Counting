@@ -4,6 +4,7 @@ public class Dealer {
     Deck deck;
     Hand hand;
     ArrayList<BlackjackBot> players;
+    final GameConfig config;
     int shoeSize;
     int runningCount;
     int trueCount;
@@ -16,6 +17,7 @@ public class Dealer {
 
     public Dealer(ArrayList<BlackjackBot> players, GameConfig config) {
         this.players = players;
+        this.config = config;
         this.shoeSize = config.shoeSize();
         this.runningCount = 0;
         this.trueCount = 0;
@@ -27,6 +29,27 @@ public class Dealer {
         this.lateSurrender = config.lateSurrender();
 
         this.deck = new Deck(this.shoeSize);
+        burnCards(config.burnCards());
+    }
+
+    private void burnCards(int count) {
+        for (int i = 0; i < count; i++) {
+            if (this.deck.takeCard() == null) {
+                break;
+            }
+        }
+    }
+
+    public void resetShoeForCsm() {
+        this.deck = new Deck(this.shoeSize);
+        burnCards(this.config.burnCards());
+        this.runningCount = 0;
+        this.trueCount = 0;
+        this.holeCardCounted = true;
+    }
+
+    public GameConfig getConfig() {
+        return config;
     }
 
     void deal() {

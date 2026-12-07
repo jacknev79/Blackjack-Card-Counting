@@ -31,11 +31,20 @@ public class BlackjackBot extends Player {
     @Override
     public void play(Dealer dealer) {
         String upcardKey = String.valueOf(dealer.upCard());
+        GameConfig config = dealer.getConfig();
         // Standard for-loop allows hands.size() to grow dynamically if we split
         for (int i = 0; i < hands.size(); i++) {
             Hand hand = hands.get(i);
-            // Split Aces receive 1 card only and cannot take further actions
-            while (hand.getScore() < 21 && !hand.isSplitAces()) {
+            while (hand.getScore() < 21) {
+                // Split Aces receive 1 card only unless --hit-split-aces is enabled (may still resplit if --rsa)
+                if (hand.isSplitAces() && !config.hitSplitAces()) {
+                    if (config.resplitAces() && canSplit(hand, dealer)) {
+                        split(hand, dealer.takeCard(), dealer.takeCard());
+                        continue;
+                    }
+                    break;
+                }
+
                 String move = null;
                 String pairKey = String.valueOf(hand.getCard().getRank());
                 String scoreKey = String.valueOf(hand.getScore());
@@ -93,8 +102,8 @@ public class BlackjackBot extends Player {
                     if (card == null) break;
                     hand.hit(card);
                 } else if (move.equals("D")) {
-                    // Standard Double Down: Hit once and force stand (No Double After Split by default)
-                    if (hand.getHand().size() == 2 && !hand.isFromSplit()) {
+                    // Standard Double Down: Hit once and force stand (subject to DAS & DoubleRule)
+                    if (canDoubleHand(hand, config)) {
                         Card card = dealer.takeCard();
                         if (card == null) break;
                         hand.hit(card);
@@ -176,14 +185,20 @@ public class BlackjackBot extends Player {
     }
 
     protected boolean canSplit(Hand hand, Dealer dealer) {
-        return isSplittable(hand) && dealer.deck.getDeck().size() >= 2;
+        GameConfig config = dealer.getConfig();
+        return isSplittable(hand, config)
+                && isWithinSplitLimit(config)
+                && dealer.deck.getDeck().size() >= 2;
     }
 
     boolean isSplittable(Hand hand) {
-        if (hand.getHole() == null || hand.getCard() == null) return false;
-        return !hand.isSplitAces()
-                && hand.getHand().size() == 2
-                && hand.getCard().getRank() == hand.getHole().getRank();
+        return isSplittable(hand, strategy.getConfig());
+    }
+
+    boolean isSplittable(Hand hand, GameConfig config) {
+        if (hand == null || hand.getHole() == null || hand.getCard() == null) return false;
+        if (hand.isSplitAces() && !config.resplitAces()) return false;
+        return hand.getHand().size() == 2 && matchesSplitPair(hand, config);
     }
 
     boolean isSoft(Hand hand) {

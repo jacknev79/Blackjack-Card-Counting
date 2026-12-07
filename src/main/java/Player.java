@@ -1,4 +1,5 @@
 import java.util.ArrayList;
+import java.util.Objects;
 import java.util.Scanner;
 
 public class Player {
@@ -28,10 +29,16 @@ public class Player {
             System.out.println("BlackJack! Hand wins!");
             return;
         }
+        GameConfig config = dealer.getConfig();
         for (int i = 0; i < hands.size(); i++) {
             Hand hand = hands.get(i);
             System.out.println("Your hand is: " + hand);
-            while (hand.getScore() < 21 && !hand.isSplitAces()) {
+            while (hand.getScore() < 21) {
+                boolean splitAcesRestricted = hand.isSplitAces() && !config.hitSplitAces();
+                boolean canResplitThisHand = canSplitPair(hand, config) && dealer.deck.getDeck().size() >= 2;
+                if (splitAcesRestricted && !canResplitThisHand) {
+                    break;
+                }
                 System.out.println(this.name + " Please enter your next move:");
                 String move = inp.next();
                 move = move.toLowerCase();
@@ -39,23 +46,17 @@ public class Player {
 
                 if (move.equals("stand") || move.equals("stick")) {
                     break;
-                } else if (move.equals("hit")) {
+                } else if (move.equals("hit") && !splitAcesRestricted) {
                     Card drawn = dealer.takeCard();
                     if (drawn == null) break;
                     hand.hit(drawn);
-                } else if (move.equals("double") && hand.getHand().size() == 2 && !hand.isFromSplit()){
+                } else if (move.equals("double") && canDoubleHand(hand, config)){
                     Card drawn = dealer.takeCard();
                     if (drawn == null) break;
                     hand.hit(drawn);
                     hand.bet *= 2;
                     break;
-                } else if (move.equals("split")
-                        && hand.getCard() != null
-                        && hand.getHole() != null
-                        && hand.getHand().size() == 2
-                        && !hand.isSplitAces()
-                        && hand.getCard().getRank() == hand.getHole().getRank()
-                        && dealer.deck.getDeck().size() >= 2) {//creates a new hand with card1 = this.holecard and
+                } else if (move.equals("split") && canResplitThisHand) {//creates a new hand with card1 = this.holecard and
                     //card2 = arg2. arg3 = replacement card for this.holecard.
                     //new card is then appended to hands list.
                     split(hand, dealer.takeCard(), dealer.takeCard());
@@ -66,6 +67,31 @@ public class Player {
                 System.out.println("Your hand is: " + hand);
             }
         }
+    }
+
+    protected boolean canDoubleHand(Hand hand, GameConfig config) {
+        if (hand == null || hand.getHand().size() != 2) return false;
+        if (hand.isFromSplit() && !config.doubleAfterSplit()) return false;
+        if (hand.isSplitAces() && !config.hitSplitAces()) return false;
+        return config.doubleRule().isAllowed(hand);
+    }
+
+    protected boolean matchesSplitPair(Hand hand, GameConfig config) {
+        if (hand == null || hand.getCard() == null || hand.getHole() == null) return false;
+        if (config.strictRankSplit()) {
+            return Objects.equals(hand.getCard().rank, hand.getHole().rank);
+        }
+        return hand.getCard().getRank() == hand.getHole().getRank();
+    }
+
+    protected boolean isWithinSplitLimit(GameConfig config) {
+        return config.maxSplits() <= 0 || this.hands.size() < config.maxSplits();
+    }
+
+    protected boolean canSplitPair(Hand hand, GameConfig config) {
+        if (hand == null || hand.getHand().size() != 2) return false;
+        if (hand.isSplitAces() && !config.resplitAces()) return false;
+        return isWithinSplitLimit(config) && matchesSplitPair(hand, config);
     }
 
     public boolean takeInsurance(int unused) {
