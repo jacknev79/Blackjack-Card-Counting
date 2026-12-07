@@ -1,0 +1,312 @@
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+public class MainTest {
+
+    private record ProcessResult(int exitCode, String stdout, String stderr) {}
+
+    private PrintStream originalOut;
+
+    @BeforeEach
+    void saveSystemOut() {
+        originalOut = System.out;
+    }
+
+    @AfterEach
+    void restoreSystemOut() {
+        System.setOut(originalOut);
+    }
+
+    private String runMainInProcess(String... args) {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+        Main.main(args);
+        return buffer.toString(StandardCharsets.UTF_8);
+    }
+
+    private ProcessResult runMainInChildJvm(String... cliArgs) throws Exception {
+        String javaCmd = ProcessHandle.current().info().command().orElse("java");
+        String classpath = System.getProperty("java.class.path");
+        var codeSource = Main.class.getProtectionDomain().getCodeSource();
+        if (codeSource != null && codeSource.getLocation() != null) {
+            String mainClassesDir = Path.of(codeSource.getLocation().toURI()).toString();
+            if (!classpath.contains(mainClassesDir)) {
+                classpath = mainClassesDir + File.pathSeparator + classpath;
+            }
+        }
+
+        List<String> command = new ArrayList<>();
+        command.add(javaCmd);
+        command.add("-cp");
+        command.add(classpath);
+        command.add("Main");
+        command.addAll(Arrays.asList(cliArgs));
+
+        Process process = new ProcessBuilder(command).start();
+        String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+        boolean finished = process.waitFor(30, TimeUnit.SECONDS);
+        if (!finished) {
+            process.destroyForcibly();
+            fail("Child JVM timed out for arguments: " + Arrays.toString(cliArgs));
+        }
+        return new ProcessResult(process.exitValue(), stdout, stderr);
+    }
+
+    @Test
+    void testShortFlagsValidConfigurationRunsSimulation() {
+        String output = runMainInProcess("-p", "1", "-d", "1", "-pen", "20", "-s", "2", "-g", "2", "-lsurr", "-h17");
+
+        assertTrue(output.contains("Starting Simulation of 2 Games, with 1 players, 1 dummy bots, and 2 Decks per shoe"));
+        assertTrue(output.contains("HitSoft17 is on"));
+        assertTrue(output.contains("EarlySurrender is off"));
+        assertTrue(output.contains("Late Surrender is on"));
+        assertTrue(output.contains("All simulations have successfully completed."));
+        assertTrue(output.contains("Average dummy bot table winnings per game: "));
+    }
+
+    @Test
+    void testLongFlagsWithLateSurrenderAndHitSoft17RunsSimulation() {
+        String output = runMainInProcess(
+                "--players", "1",
+                "--dummy", "1",
+                "--penetration-pct", "20",
+                "--shoe", "2",
+                "--games", "2",
+                "--late-surrender",
+                "--hit-soft-17"
+        );
+
+        assertTrue(output.contains("Starting Simulation of 2 Games, with 1 players, 1 dummy bots, and 2 Decks per shoe"));
+        assertTrue(output.contains("HitSoft17 is on"));
+        assertTrue(output.contains("EarlySurrender is off"));
+        assertTrue(output.contains("Late Surrender is on"));
+        assertTrue(output.contains("Penetration: 20.0%"));
+        assertTrue(output.contains("All simulations have successfully completed."));
+    }
+
+    @Test
+    void testEarlySurrenderAndNoSurrenderFlagsOverrideCorrectly() {
+        String earlyOutput = runMainInProcess(
+                "--players", "1",
+                "--dummy", "0",
+                "--penetration-pct", "25",
+                "--shoe", "1",
+                "--games", "2",
+                "--late-surrender",
+                "--early-surrender"
+        );
+
+        assertTrue(earlyOutput.contains("Starting Simulation of 2 Games, with 1 players, 0 dummy bots, and 1 Decks per shoe"));
+        assertTrue(earlyOutput.contains("StandSoft17 is on"));
+        assertTrue(earlyOutput.contains("EarlySurrender is on"));
+        assertTrue(earlyOutput.contains("Late Surrender is off"));
+        assertTrue(earlyOutput.contains("All simulations have successfully completed."));
+
+        String noSurrOutput = runMainInProcess(
+                "-esurr",
+                "--no-surrender",
+                "-p", "0",
+                "-d", "1",
+                "-pen", "20",
+                "-s", "1",
+                "-g", "1"
+        );
+
+        assertTrue(noSurrOutput.contains("Starting Simulation of 1 Games, with 0 players, 1 dummy bots, and 1 Decks per shoe"));
+        assertTrue(noSurrOutput.contains("StandSoft17 is on"));
+        assertTrue(noSurrOutput.contains("EarlySurrender is off"));
+        assertTrue(noSurrOutput.contains("Late Surrender is off"));
+        assertTrue(noSurrOutput.contains("All simulations have successfully completed."));
+    }
+
+    @Test
+    void testAllCasinoRuleCliFlagsParseAndExecuteCorrectly() {
+        // 1. Default values
+        GameConfig defaults = Main.parseArgs(new String[]{});
+        assertEquals(3, defaults.numPlayers());
+        assertEquals(1, defaults.numDummy());
+        assertEquals(75.0, defaults.deckPenetrationPct(), 1e-9);
+        assertEquals(6, defaults.shoeSize());
+        assertEquals(1000000, defaults.numGames());
+        assertFalse(defaults.earlySurrender());
+        assertFalse(defaults.lateSurrender());
+        assertFalse(defaults.hitSoft17());
+        assertFalse(defaults.doubleAfterSplit());
+        assertEquals(0, defaults.maxSplits());
+        assertFalse(defaults.resplitAces());
+        assertFalse(defaults.hitSplitAces());
+        assertFalse(defaults.strictRankSplit());
+        assertEquals(GameConfig.DoubleRule.ANY, defaults.doubleRule());
+        assertEquals(GameConfig.BlackjackPayout.THREE_TO_TWO, defaults.blackjackPayout());
+        assertEquals(0, defaults.burnCards());
+        assertFalse(defaults.csm());
+
+        // 2. Enable every optional casino rule via CLI
+        GameConfig full = Main.parseArgs(new String[]{
+                "-p", "2", "-d", "1", "-s", "6", "-g", "3",
+                "--cut-decks", "1.5",
+                "-h17", "-lsurr",
+                "--das", "-ms", "4", "--rsa", "-hsa", "--strict-rank-split",
+                "--double-on", "9-11",
+                "-bjp", "6:5",
+                "--burn", "2",
+                "--csm"
+        });
+        assertEquals(2, full.numPlayers());
+        assertEquals(1, full.numDummy());
+        assertEquals(75.0, full.deckPenetrationPct(), 1e-9);
+        assertEquals(6, full.shoeSize());
+        assertEquals(3, full.numGames());
+        assertTrue(full.hitSoft17());
+        assertTrue(full.lateSurrender());
+        assertFalse(full.earlySurrender());
+        assertTrue(full.doubleAfterSplit());
+        assertEquals(4, full.maxSplits());
+        assertTrue(full.resplitAces());
+        assertTrue(full.hitSplitAces());
+        assertTrue(full.strictRankSplit());
+        assertEquals(GameConfig.DoubleRule.NINE_TO_ELEVEN, full.doubleRule());
+        assertEquals(GameConfig.BlackjackPayout.SIX_TO_FIVE, full.blackjackPayout());
+        assertEquals(2, full.burnCards());
+        assertTrue(full.csm());
+
+        // 3. Toggle flags back off & test remaining enum options
+        GameConfig toggledOff = Main.parseArgs(new String[]{
+                "--das", "--no-das",
+                "--rsa", "--no-rsa",
+                "--hit-split-aces", "--no-hit-split-aces",
+                "--hit-soft-17", "--stand-soft-17",
+                "--max-splits", "2",
+                "--double-on", "10-11",
+                "--bj-payout", "1:1",
+                "--cut-decks", "1.0",
+                "--penetration-pct", "80",
+                "-s", "4", "-g", "1"
+        });
+        assertFalse(toggledOff.doubleAfterSplit());
+        assertFalse(toggledOff.resplitAces());
+        assertFalse(toggledOff.hitSplitAces());
+        assertFalse(toggledOff.hitSoft17());
+        assertEquals(2, toggledOff.maxSplits());
+        assertEquals(GameConfig.DoubleRule.TEN_TO_ELEVEN, toggledOff.doubleRule());
+        assertEquals(GameConfig.BlackjackPayout.ONE_TO_ONE, toggledOff.blackjackPayout());
+        assertEquals(80.0, toggledOff.deckPenetrationPct(), 1e-9);
+
+        // 4. End-to-end execution with all new rule flags enabled
+        String output = runMainInProcess(
+                "-p", "1", "-d", "1", "-s", "2", "-g", "2",
+                "--das", "--max-splits", "3", "--rsa", "--hit-split-aces", "--strict-rank-split",
+                "--double-on", "10-11", "--bj-payout", "6:5", "--burn", "1", "--csm"
+        );
+        assertTrue(output.contains("Blackjack Payout: 6:5"));
+        assertTrue(output.contains("Double On: 10-11"));
+        assertTrue(output.contains("DAS: on"));
+        assertTrue(output.contains("Max Splits: 3"));
+        assertTrue(output.contains("RSA: on"));
+        assertTrue(output.contains("Hit Split Aces: on"));
+        assertTrue(output.contains("Strict Rank Split: on"));
+        assertTrue(output.contains("Burn Cards: 1"));
+        assertTrue(output.contains("CSM: on (50 rounds/game)"));
+        assertTrue(output.contains("All simulations have successfully completed."));
+    }
+
+    @Test
+    void testInvalidNewCasinoRuleFlagsThrowIllegalArgumentException() {
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--double-on", "8-11"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--double-on"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--bj-payout", "2:1"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"-bjp"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--max-splits", "-1"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--burn", "-1"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"-s", "1", "--burn", "52"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--penetration-pct", "0"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--penetration-pct", "101"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--penetration-pct", "NaN"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"-s", "2", "--cut-decks", "2.0"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"-s", "2", "--cut-decks", "-0.5"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--cut-decks"}));
+    }
+
+    @Test
+    void testUnknownFlagExitsWithCodeOneInChildJvm() throws Exception {
+        ProcessResult result = runMainInChildJvm("--bad");
+
+        assertEquals(1, result.exitCode(), "Unknown CLI flag must exit with code 1");
+        assertTrue(result.stderr().contains("Unknown argument: --bad"));
+    }
+
+    @Test
+    void testMissingIntegerAfterFlagExitsWithCodeOneInChildJvm() throws Exception {
+        ProcessResult result = runMainInChildJvm("-p");
+
+        assertEquals(1, result.exitCode(), "Missing integer after -p must exit with code 1");
+        assertTrue(result.stderr().contains("Missing integer value after --players"));
+    }
+
+    @Test
+    void testNonIntegerFlagValueExitsWithCodeOneInChildJvm() throws Exception {
+        ProcessResult result = runMainInChildJvm("-p", "abc");
+
+        assertEquals(1, result.exitCode(), "Non-integer value after -p must exit with code 1");
+        assertTrue(result.stderr().contains("Invalid integer value for --players: abc"));
+    }
+
+    @Test
+    void testZeroGamesExitsWithCodeOneInChildJvm() throws Exception {
+        ProcessResult result = runMainInChildJvm("-g", "0");
+
+        assertEquals(1, result.exitCode(), "Zero games (-g 0) must exit with code 1");
+        assertTrue(result.stderr().contains("Invalid simulation parameters"));
+    }
+
+    @Test
+    void testInvalidZeroPlayersZeroDummyAndInvalidShoeExitWithCodeOne() throws Exception {
+        ProcessResult noBotsResult = runMainInChildJvm("-p", "0", "-d", "0", "-g", "1");
+        assertEquals(1, noBotsResult.exitCode(), "0 players and 0 dummy bots must exit with code 1");
+        assertTrue(noBotsResult.stderr().contains("Invalid simulation parameters"));
+
+        ProcessResult zeroShoeResult = runMainInChildJvm("-s", "0", "-g", "1");
+        assertEquals(1, zeroShoeResult.exitCode(), "0 shoe size must exit with code 1");
+        assertTrue(zeroShoeResult.stderr().contains("Invalid simulation parameters"));
+    }
+
+    @Test
+    void testNegativeParametersAndLongFlagParseErrorsExitWithCodeOneInChildJvm() throws Exception {
+        ProcessResult negPlayers = runMainInChildJvm("-p", "-1", "-d", "1", "-g", "1");
+        assertEquals(1, negPlayers.exitCode(), "Negative players must exit with code 1");
+        assertTrue(negPlayers.stderr().contains("Invalid simulation parameters"));
+
+        ProcessResult negDummy = runMainInChildJvm("-p", "1", "-d", "-1", "-g", "1");
+        assertEquals(1, negDummy.exitCode(), "Negative dummy bots must exit with code 1");
+        assertTrue(negDummy.stderr().contains("Invalid simulation parameters"));
+
+        ProcessResult negShoe = runMainInChildJvm("-s", "-2", "-g", "1");
+        assertEquals(1, negShoe.exitCode(), "Negative shoe size must exit with code 1");
+        assertTrue(negShoe.stderr().contains("Invalid simulation parameters"));
+
+        ProcessResult negGames = runMainInChildJvm("-g", "-5");
+        assertEquals(1, negGames.exitCode(), "Negative games must exit with code 1");
+        assertTrue(negGames.stderr().contains("Invalid simulation parameters"));
+
+        ProcessResult missingLongVal = runMainInChildJvm("--games");
+        assertEquals(1, missingLongVal.exitCode(), "Missing integer after --games must exit with code 1");
+        assertTrue(missingLongVal.stderr().contains("Missing integer value after --games"));
+
+        ProcessResult invalidLongVal = runMainInChildJvm("--shoe", "xyz");
+        assertEquals(1, invalidLongVal.exitCode(), "Invalid integer for --shoe must exit with code 1");
+        assertTrue(invalidLongVal.stderr().contains("Invalid integer value for --shoe: xyz"));
+    }
+}
