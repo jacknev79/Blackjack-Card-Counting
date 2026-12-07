@@ -3,14 +3,27 @@ import java.util.Collections;
 import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
 
+/**
+ * Represents a multi-deck Blackjack shoe containing {@code shoeSize * 52} shuffled {@link Card}s.
+ */
 public class Deck {
     ArrayList<Card> deck = new ArrayList<>();
 
+    /**
+     * Returns the string representation of all remaining cards in the shoe.
+     *
+     * @return string representation of the underlying card list
+     */
     @Override
     public String toString() {
         return deck.toString();
     }
 
+    /**
+     * Draws and removes the next card from the top (end) of the shoe.
+     *
+     * @return the drawn {@link Card}, or {@code null} if the shoe is empty
+     */
     public Card takeCard(){
         if (deck.isEmpty()) return null;
         return deck.removeLast();
@@ -24,10 +37,21 @@ public class Deck {
         Collections.shuffle(deck, random != null ? random : ThreadLocalRandom.current());
     }
 
+    /**
+     * Constructs and shuffles a shoe using {@link ThreadLocalRandom}.
+     *
+     * @param shoeSize number of standard 52-card decks in the shoe
+     */
     public Deck(int shoeSize) {
         this(shoeSize, null);
     }
 
+    /**
+     * Constructs and shuffles a shoe using the supplied {@link Random} instance for deterministic runs.
+     *
+     * @param shoeSize number of standard 52-card decks in the shoe
+     * @param random   optional RNG for shuffling; falls back to {@link ThreadLocalRandom#current()} if {@code null}
+     */
     public Deck(int shoeSize, Random random) {
         for (int i = 0; i != shoeSize; i++){
             for (int j = 0; j != 4; j++){
@@ -53,6 +77,12 @@ public class Deck {
         }
         shuffle(random);
     }
+
+    /**
+     * Returns the mutable backing list of remaining cards in the shoe.
+     *
+     * @return list of remaining {@link Card}s
+     */
     public ArrayList<Card> getDeck() {
         return deck;
     }

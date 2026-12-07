@@ -6,9 +6,20 @@ import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Properties;
 
+/**
+ * Thread-safe singleton that loads Basic Strategy, surrender rules, and True Count
+ * deviations from classpath {@code .properties} files and applies rule-dependent overlays
+ * ({@code S17/H17}, surrender, {@code DAS/NDAS}, {@code --double-on}, and {@code --no-split-tens}).
+ */
 public class BlackjackStrategyLoader {
 
-    // Helper class to return multiple pieces of data from the parser
+    /**
+     * Parsed strategy entry pairing a standard move ({@code "H"}, {@code "S"}, {@code "D"},
+     * or {@code "split"}) with whether the hand should surrender when surrender is enabled.
+     *
+     * @param standardMove    playing action when not surrendering
+     * @param shouldSurrender {@code true} if surrender applies under the active table configuration
+     */
     public static record ParsedMoveResult(String standardMove, boolean shouldSurrender) {}
 
     @FunctionalInterface
@@ -51,8 +62,11 @@ public class BlackjackStrategyLoader {
     }
 
     /**
-     * 2. Main Thread Initialization Point.
-     * Call this ONCE at simulation startup before spawning any threads.
+     * Initializes (or re-initializes) the global {@link BlackjackStrategyLoader} singleton
+     * for the given {@link GameConfig}. Must be called on the main thread before worker threads start.
+     *
+     * @param config active simulation configuration; must not be {@code null}
+     * @throws IllegalArgumentException if {@code config} is {@code null}
      */
     public static synchronized void initialize(GameConfig config) {
         if (config == null) {
@@ -62,7 +76,10 @@ public class BlackjackStrategyLoader {
     }
 
     /**
-     * 3. Global Thread Access Point.
+     * Returns the initialized global {@link BlackjackStrategyLoader} instance.
+     *
+     * @return the active strategy loader singleton
+     * @throws IllegalStateException if {@link #initialize(GameConfig)} has not been called yet
      */
     public static BlackjackStrategyLoader getInstance() {
         if (instance == null) {
@@ -72,8 +89,11 @@ public class BlackjackStrategyLoader {
     }
 
     /**
-     * CORRECT & SAFE WAY TO ACCESS SURRENDER STRATEGY
-     * Prevents NullPointerExceptions from unboxing missing values.
+     * Safely queries whether a hand should surrender for the given dealer upcard and player total.
+     *
+     * @param dealerUpcard dealer upcard rank string ({@code "1"}–{@code "10"})
+     * @param playerTotal  player hard total string
+     * @return {@code true} if the hand should surrender; {@code false} if not or if keys are missing/null
      */
     public boolean shouldSurrender(String dealerUpcard, String playerTotal) {
         if (dealerUpcard == null || playerTotal == null) {
@@ -368,11 +388,45 @@ public class BlackjackStrategyLoader {
         }
     }
 
-    // Getters
+    /**
+     * Returns the {@link GameConfig} used to build this strategy loader.
+     *
+     * @return active {@link GameConfig}
+     */
     public GameConfig getConfig() { return config; }
+
+    /**
+     * Returns the hard-hand Basic Strategy lookup map ({@code dealerUpcard -> playerTotal -> move}).
+     *
+     * @return hard-hand strategy map
+     */
     public HashMap<String, HashMap<String, String>> getHardStrategy() { return hardStrategy; }
+
+    /**
+     * Returns the soft-hand Basic Strategy lookup map ({@code dealerUpcard -> nonAceTotal -> move}).
+     *
+     * @return soft-hand strategy map
+     */
     public HashMap<String, HashMap<String, String>> getSoftStrategy() { return softStrategy; }
+
+    /**
+     * Returns the pair-splitting Basic Strategy lookup map ({@code dealerUpcard -> pairRank -> decision}).
+     *
+     * @return split strategy map
+     */
     public HashMap<String, HashMap<String, String>> getSplitStrategy() { return splitStrategy; }
+
+    /**
+     * Returns the surrender decision map ({@code dealerUpcard -> playerTotal -> shouldSurrender}).
+     *
+     * @return surrender strategy map
+     */
     public HashMap<String, HashMap<String, Boolean>> getSurrenderStrategy() { return surrenderStrategy; }
+
+    /**
+     * Returns the array of count-based deviation maps indexed by True Count ({@code 0}–{@code 5}).
+     *
+     * @return array of deviation strategy maps
+     */
     public HashMap<String, HashMap<String, String>>[] getDeviationStrategies() { return deviationStrategies; }
 }

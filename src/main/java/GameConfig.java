@@ -3,6 +3,33 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.TreeMap;
 
+/**
+ * Immutable configuration record defining table rules, shoe parameters, bet spread,
+ * anti-heat cover rules, bankroll, and optional deterministic RNG seeding.
+ *
+ * @param numPlayers         number of card-counting {@link BlackjackBot} seats
+ * @param numDummy           number of non-counting {@link DummyBot} seats
+ * @param deckPenetrationPct percentage of the shoe dealt before reshuffling ({@code (0, 100]})
+ * @param shoeSize           number of 52-card decks per shoe
+ * @param numGames           number of shoes (or CSM sessions) to simulate
+ * @param earlySurrender     whether Early Surrender is permitted
+ * @param lateSurrender      whether Late Surrender is permitted
+ * @param hitSoft17          {@code true} for H17 (dealer hits Soft 17), {@code false} for S17
+ * @param doubleAfterSplit   whether Double After Split (DAS) is allowed
+ * @param maxSplits          maximum hands per seat after splitting ({@code 0} = unlimited)
+ * @param resplitAces        whether split Aces may be resplit (RSA)
+ * @param hitSplitAces       whether split Aces may receive more than one card
+ * @param strictRankSplit    whether pair splitting requires identical rank strings (e.g., {@code K+K} only)
+ * @param doubleRule         total restrictions for doubling down ({@code any}, {@code 9-11}, {@code 10-11})
+ * @param blackjackPayout    payout ratio for natural Blackjack ({@code 3:2}, {@code 6:5}, {@code 1:1})
+ * @param burnCards          number of unseen cards burned from the top of each new shoe
+ * @param csm                whether Continuous Shuffling Machine mode is active
+ * @param betSpread          counting-bot bet ramp configuration
+ * @param tableMax           maximum single-hand wager allowed at the table ({@code 0} = uncapped)
+ * @param bankroll           optional bankroll used to compute theoretical Risk of Ruin
+ * @param seed               optional deterministic base RNG seed
+ * @param coverRules         anti-heat / casino cover configuration
+ */
 public record GameConfig(
         int numPlayers,
         int numDummy,
@@ -27,6 +54,15 @@ public record GameConfig(
         Long seed,
         CoverRules coverRules
 ) {
+    /**
+     * Anti-heat / casino cover rules to disguise advantage play at the expense of EV.
+     *
+     * @param noSplitTens          suppresses {@code 10,10} vs {@code 5/6} split deviations
+     * @param noInsurance          never purchases Insurance regardless of true count
+     * @param maxBetJumpMultiplier caps single-round bet increases to {@code M * lastRoundBet} ({@code 0} = off)
+     * @param noRaiseAfterLoss     prevents raising the bet after a losing round
+     * @param noDropAfterWin       prevents lowering the bet after a winning round
+     */
     public record CoverRules(
             boolean noSplitTens,
             boolean noInsurance,
@@ -34,8 +70,12 @@ public record GameConfig(
             boolean noRaiseAfterLoss,
             boolean noDropAfterWin
     ) {
+        /** Default cover configuration with all anti-heat rules disabled. */
         public static final CoverRules NONE = new CoverRules(false, false, 0.0, false, false);
 
+        /**
+         * Validates {@code maxBetJumpMultiplier}.
+         */
         public CoverRules {
             if (Double.isNaN(maxBetJumpMultiplier) || Double.isInfinite(maxBetJumpMultiplier)
                     || maxBetJumpMultiplier < 0.0
@@ -44,10 +84,23 @@ public record GameConfig(
             }
         }
 
+        /**
+         * Returns {@code true} if at least one cover rule is enabled.
+         *
+         * @return {@code true} when any cover option is active
+         */
         public boolean anyEnabled() {
             return noSplitTens || noInsurance || maxBetJumpMultiplier > 0.0 || noRaiseAfterLoss || noDropAfterWin;
         }
 
+        /**
+         * Adjusts {@code targetBet} according to progression-based cover rules using the previous round's outcome.
+         *
+         * @param targetBet    unconstrained bet from {@link BetSpread}
+         * @param lastRoundBet wager placed in the previous round ({@code <= 0} if first round)
+         * @param lastRoundNet net winnings from the previous round
+         * @return adjusted wager respecting active cover rules
+         */
         public int applyBetCover(int targetBet, int lastRoundBet, double lastRoundNet) {
             if (lastRoundBet <= 0) {
                 return targetBet;
@@ -68,6 +121,11 @@ public record GameConfig(
             return bet;
         }
 
+        /**
+         * Returns a human-readable summary of enabled cover rules.
+         *
+         * @return comma-separated cover rule summary, or {@code "none"}
+         */
         public String describe() {
             if (!anyEnabled()) return "none";
             StringBuilder sb = new StringBuilder();
@@ -80,14 +138,28 @@ public record GameConfig(
             return sb.toString();
         }
     }
+
+    /**
+     * Bet spread configuration mapping True Count to wager size via either a linear step
+     * or an explicit floor-indexed ramp.
+     *
+     * @param minBet       minimum wager used at {@code TC <= 0}
+     * @param betPerTc     linear bet step per True Count when {@code explicitRamp} is {@code null}
+     * @param maxBet       maximum linear bet cap ({@code 0} = uncapped)
+     * @param explicitRamp optional immutable floor-indexed True Count to bet mapping
+     */
     public record BetSpread(
             int minBet,
             int betPerTc,
             int maxBet,
             NavigableMap<Integer, Integer> explicitRamp
     ) {
+        /** Default counting bet spread: {@code $25} minimum, {@code $100 * TC}, uncapped. */
         public static final BetSpread DEFAULT = new BetSpread(25, 100, 0, null);
 
+        /**
+         * Validates bet spread parameters and defensively copies {@code explicitRamp}.
+         */
         public BetSpread {
             if (minBet <= 0) {
                 throw new IllegalArgumentException("minBet must be > 0");
@@ -116,10 +188,25 @@ public record GameConfig(
             }
         }
 
+        /**
+         * Creates a linear bet spread ({@code bet = max(minBet, betPerTc * TC)}, capped by {@code maxBet}).
+         *
+         * @param minBet   minimum wager at {@code TC <= 0}
+         * @param betPerTc wager increment per True Count unit
+         * @param maxBet   maximum wager ({@code 0} = uncapped)
+         * @return linear {@link BetSpread}
+         */
         public static BetSpread linear(int minBet, int betPerTc, int maxBet) {
             return new BetSpread(minBet, betPerTc, maxBet, null);
         }
 
+        /**
+         * Parses an explicit {@code "tc:bet,tc:bet,..."} ramp string into a {@link BetSpread}.
+         *
+         * @param rampSpec comma-separated {@code tc:bet} pairs
+         * @return parsed {@link BetSpread}
+         * @throws IllegalArgumentException if {@code rampSpec} is blank or malformed
+         */
         public static BetSpread parseRamp(String rampSpec) {
             if (rampSpec == null || rampSpec.isBlank()) {
                 throw new IllegalArgumentException("--ramp must not be empty (expected format e.g. \"0:25,1:100,2:200\")");
@@ -149,6 +236,12 @@ public record GameConfig(
             return new BetSpread(minBet, 0, 0, map);
         }
 
+        /**
+         * Computes the target wager for the specified True Count.
+         *
+         * @param trueCount current True Count
+         * @return target wager before table-max clamping
+         */
         public int betForTrueCount(int trueCount) {
             if (explicitRamp != null) {
                 Map.Entry<Integer, Integer> floor = explicitRamp.floorEntry(trueCount);
@@ -167,6 +260,11 @@ public record GameConfig(
             return bet;
         }
 
+        /**
+         * Returns a concise human-readable description of this bet spread.
+         *
+         * @return formatted bet spread summary
+         */
         public String describe() {
             if (explicitRamp != null) {
                 StringBuilder sb = new StringBuilder("ramp[");
@@ -182,9 +280,16 @@ public record GameConfig(
             return "min=" + minBet + ", step=" + betPerTc + "/TC, max=" + (maxBet == 0 ? "uncapped" : maxBet);
         }
     }
+
+    /**
+     * Permitted hand totals for doubling down.
+     */
     public enum DoubleRule {
+        /** Doubling allowed on any two-card total. */
         ANY("any"),
+        /** Doubling restricted to hard totals {@code 9}, {@code 10}, and {@code 11}. */
         NINE_TO_ELEVEN("9-11"),
+        /** Doubling restricted to hard totals {@code 10} and {@code 11}. */
         TEN_TO_ELEVEN("10-11");
 
         private final String cliValue;
@@ -193,10 +298,21 @@ public record GameConfig(
             this.cliValue = cliValue;
         }
 
+        /**
+         * Returns the CLI string representation of this double rule.
+         *
+         * @return CLI token ({@code "any"}, {@code "9-11"}, or {@code "10-11"})
+         */
         public String cliValue() {
             return cliValue;
         }
 
+        /**
+         * Checks whether {@code hand} satisfies this double-down total restriction.
+         *
+         * @param hand the hand to check
+         * @return {@code true} if doubling is permitted for {@code hand}'s total
+         */
         public boolean isAllowed(Hand hand) {
             if (hand == null) return false;
             return switch (this) {
@@ -206,6 +322,13 @@ public record GameConfig(
             };
         }
 
+        /**
+         * Parses a CLI {@code --double-on} argument into a {@link DoubleRule}.
+         *
+         * @param value CLI value ({@code "any"}, {@code "9-11"}, or {@code "10-11"})
+         * @return corresponding {@link DoubleRule}
+         * @throws IllegalArgumentException if {@code value} is null or unrecognized
+         */
         public static DoubleRule fromCli(String value) {
             if (value == null) {
                 throw new IllegalArgumentException("Double rule must not be null");
@@ -219,9 +342,15 @@ public record GameConfig(
         }
     }
 
+    /**
+     * Payout ratios for a natural player Blackjack.
+     */
     public enum BlackjackPayout {
+        /** Standard {@code 3:2} ({@code 1.5x}) Blackjack payout. */
         THREE_TO_TWO(1.5, "3:2"),
+        /** Reduced {@code 6:5} ({@code 1.2x}) Blackjack payout. */
         SIX_TO_FIVE(1.2, "6:5"),
+        /** Even-money {@code 1:1} ({@code 1.0x}) Blackjack payout. */
         ONE_TO_ONE(1.0, "1:1");
 
         private final double multiplier;
@@ -232,14 +361,31 @@ public record GameConfig(
             this.label = label;
         }
 
+        /**
+         * Returns the bet multiplier paid for a winning natural Blackjack.
+         *
+         * @return payout multiplier ({@code 1.5}, {@code 1.2}, or {@code 1.0})
+         */
         public double multiplier() {
             return multiplier;
         }
 
+        /**
+         * Returns the human-readable payout ratio label (e.g., {@code "3:2"}).
+         *
+         * @return ratio label
+         */
         public String label() {
             return label;
         }
 
+        /**
+         * Parses a CLI {@code --bj-payout} argument into a {@link BlackjackPayout}.
+         *
+         * @param value CLI ratio string ({@code "3:2"}, {@code "6:5"}, or {@code "1:1"})
+         * @return corresponding {@link BlackjackPayout}
+         * @throws IllegalArgumentException if {@code value} is null or unrecognized
+         */
         public static BlackjackPayout fromCli(String value) {
             if (value == null) {
                 throw new IllegalArgumentException("Blackjack payout must not be null");
@@ -253,6 +399,9 @@ public record GameConfig(
         }
     }
 
+    /**
+     * Compact constructor applying default values for optional null components.
+     */
     public GameConfig {
         if (doubleRule == null) {
             doubleRule = DoubleRule.ANY;
@@ -268,6 +417,18 @@ public record GameConfig(
         }
     }
 
+    /**
+     * Convenience constructor using standard casino defaults for split, double, payout, bet spread, and cover rules.
+     *
+     * @param numPlayers         number of card-counting bots
+     * @param numDummy           number of dummy bots
+     * @param deckPenetrationPct percentage of shoe dealt before reshuffling
+     * @param shoeSize           number of decks per shoe
+     * @param numGames           number of shoes to simulate
+     * @param earlySurrender     whether Early Surrender is enabled
+     * @param lateSurrender      whether Late Surrender is enabled
+     * @param hitSoft17          whether dealer hits Soft 17
+     */
     public GameConfig(
             int numPlayers,
             int numDummy,
@@ -304,6 +465,27 @@ public record GameConfig(
         );
     }
 
+    /**
+     * Convenience constructor with explicit Phase 1 casino rules and default Phase 2 bet spread, seeding, and cover rules.
+     *
+     * @param numPlayers         number of card-counting bots
+     * @param numDummy           number of dummy bots
+     * @param deckPenetrationPct percentage of shoe dealt before reshuffling
+     * @param shoeSize           number of decks per shoe
+     * @param numGames           number of shoes to simulate
+     * @param earlySurrender     whether Early Surrender is enabled
+     * @param lateSurrender      whether Late Surrender is enabled
+     * @param hitSoft17          whether dealer hits Soft 17
+     * @param doubleAfterSplit   whether Double After Split is enabled
+     * @param maxSplits          maximum split hands ({@code 0} = unlimited)
+     * @param resplitAces        whether resplitting Aces is enabled
+     * @param hitSplitAces       whether hitting split Aces is enabled
+     * @param strictRankSplit    whether pair splitting requires identical rank strings
+     * @param doubleRule         doubling total restrictions
+     * @param blackjackPayout    natural Blackjack payout ratio
+     * @param burnCards          number of unseen burn cards per shoe
+     * @param csm                whether CSM mode is enabled
+     */
     public GameConfig(
             int numPlayers,
             int numDummy,
@@ -349,6 +531,31 @@ public record GameConfig(
         );
     }
 
+    /**
+     * Convenience constructor without explicit {@link CoverRules} (defaults to {@link CoverRules#NONE}).
+     *
+     * @param numPlayers         number of card-counting bots
+     * @param numDummy           number of dummy bots
+     * @param deckPenetrationPct percentage of shoe dealt before reshuffling
+     * @param shoeSize           number of decks per shoe
+     * @param numGames           number of shoes to simulate
+     * @param earlySurrender     whether Early Surrender is enabled
+     * @param lateSurrender      whether Late Surrender is enabled
+     * @param hitSoft17          whether dealer hits Soft 17
+     * @param doubleAfterSplit   whether Double After Split is enabled
+     * @param maxSplits          maximum split hands ({@code 0} = unlimited)
+     * @param resplitAces        whether resplitting Aces is enabled
+     * @param hitSplitAces       whether hitting split Aces is enabled
+     * @param strictRankSplit    whether pair splitting requires identical rank strings
+     * @param doubleRule         doubling total restrictions
+     * @param blackjackPayout    natural Blackjack payout ratio
+     * @param burnCards          number of unseen burn cards per shoe
+     * @param csm                whether CSM mode is enabled
+     * @param betSpread          counting-bot bet spread
+     * @param tableMax           table maximum wager ({@code 0} = uncapped)
+     * @param bankroll           optional bankroll for theoretical RoR
+     * @param seed               optional deterministic RNG seed
+     */
     public GameConfig(
             int numPlayers,
             int numDummy,
@@ -398,6 +605,12 @@ public record GameConfig(
         );
     }
 
+    /**
+     * Clamps {@code bet} to {@link #tableMax()} when a positive table maximum is configured.
+     *
+     * @param bet raw wager amount
+     * @return clamped wager amount
+     */
     public int applyTableMax(int bet) {
         if (tableMax > 0 && bet > tableMax) {
             return tableMax;
@@ -408,6 +621,8 @@ public record GameConfig(
     /**
      * Number of remaining cards at which the cut card stops further rounds.
      * For example, 75% penetration on a 6-deck shoe (312 cards) leaves a 78-card cut card.
+     *
+     * @return remaining-card cut-card threshold
      */
     public int cutCardThreshold() {
         int totalCards = shoeSize * 52;

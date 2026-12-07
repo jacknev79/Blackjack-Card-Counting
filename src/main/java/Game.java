@@ -1,7 +1,12 @@
 import java.util.ArrayList;
 import java.util.Random;
 
+/**
+ * Simulates a single Blackjack shoe (or fixed-round {@code --csm} session) on a worker thread,
+ * coordinating dealing, surrender, player turns, dealer play, payout resolution, and per-round statistics.
+ */
 public class Game implements Runnable {
+    /** Fixed number of rounds simulated per game when Continuous Shuffling Machine ({@code --csm}) is enabled. */
     public static final int CSM_ROUNDS_PER_GAME = 50;
 
     private Dealer dealer;
@@ -17,10 +22,25 @@ public class Game implements Runnable {
     private int DECK_PENETRATION;
     private int NUM_PLAYERS;
 
+    /**
+     * Constructs a simulation game with an unseeded {@link Dealer}.
+     *
+     * @param gameId  unique game index
+     * @param players seated bots (counting and/or dummy)
+     * @param config  active table and simulation configuration
+     */
     public Game(int gameId, ArrayList<BlackjackBot> players, GameConfig config) {
         this(gameId, players, config, null);
     }
 
+    /**
+     * Constructs a simulation game with an optional deterministic shuffle RNG.
+     *
+     * @param gameId        unique game index
+     * @param players       seated bots (counting and/or dummy)
+     * @param config        active table and simulation configuration
+     * @param shuffleRandom optional RNG for deterministic shoe shuffling
+     */
     public Game(int gameId, ArrayList<BlackjackBot> players, GameConfig config, Random shuffleRandom) {
         this.gameId = gameId;
         this.players = players;
@@ -35,12 +55,20 @@ public class Game implements Runnable {
         this.DECK_PENETRATION = config.cutCardThreshold();
     }
 
-    // This method is required by the Runnable interface
+    /**
+     * Executes {@link #runSimulation()} when invoked on an executor thread.
+     */
     @Override
     public void run() {
         runSimulation();
     }
 
+    /**
+     * Checks whether the given hand's score exceeds {@code 21}.
+     *
+     * @param hand the hand to check
+     * @return {@code true} if the hand has busted
+     */
     public boolean isBust(Hand hand) {
         return hand.getScore() > 21;
     }
@@ -228,22 +256,47 @@ public class Game implements Runnable {
         }
     }
 
+    /**
+     * Returns this game's unique identifier.
+     *
+     * @return game ID
+     */
     public int getId() {
         return gameId;
     }
 
+    /**
+     * Returns the combined net winnings of all counting bots ({@code botId >= 0}) in this game.
+     *
+     * @return counting-bot table winnings
+     */
     public double getWinnings() {
         return totalWinnings;
     }
 
+    /**
+     * Returns the combined net winnings of all {@link DummyBot}s ({@code botId < 0}) in this game.
+     *
+     * @return dummy-bot table winnings
+     */
     public double getDummyWinnings() {
         return dummyWinnings;
     }
 
+    /**
+     * Returns the simulated table-hours spent playing this game.
+     *
+     * @return simulated hours
+     */
     public double getHoursSpentCounting() {
         return hoursSpentCounting;
     }
 
+    /**
+     * Returns the per-round variance and True Count bucket statistics collected during this game.
+     *
+     * @return {@link SimulationStats} for this game
+     */
     public SimulationStats getStats() {
         return stats;
     }

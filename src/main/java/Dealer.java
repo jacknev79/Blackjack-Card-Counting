@@ -1,6 +1,10 @@
 import java.util.ArrayList;
 import java.util.Random;
 
+/**
+ * Manages the Blackjack shoe, Hi-Lo running/true count tracking, card dealing,
+ * early/late surrender triggers, insurance resolution, and dealer drawing rules ({@code S17}/{@code H17}).
+ */
 public class Dealer {
     Deck deck;
     Hand hand;
@@ -17,10 +21,23 @@ public class Dealer {
     boolean lateSurrender;
     private boolean holeCardCounted;
 
+    /**
+     * Constructs a dealer with an unseeded {@link Deck} for the given players and table configuration.
+     *
+     * @param players seated bots at the table
+     * @param config  active table and simulation configuration
+     */
     public Dealer(ArrayList<BlackjackBot> players, GameConfig config) {
         this(players, config, null);
     }
 
+    /**
+     * Constructs a dealer with an optionally seeded {@link Deck} and burns initial unseen cards.
+     *
+     * @param players       seated bots at the table
+     * @param config        active table and simulation configuration
+     * @param shuffleRandom optional RNG for deterministic shoe shuffling
+     */
     public Dealer(ArrayList<BlackjackBot> players, GameConfig config, Random shuffleRandom) {
         this.players = players;
         this.config = config;
@@ -47,6 +64,10 @@ public class Dealer {
         }
     }
 
+    /**
+     * Reshuffles a fresh shoe, burns configured cards, and resets the Hi-Lo count to {@code 0}
+     * for Continuous Shuffling Machine ({@code --csm}) mode.
+     */
     public void resetShoeForCsm() {
         this.deck = new Deck(this.shoeSize, this.shuffleRandom);
         burnCards(this.config.burnCards());
@@ -55,6 +76,11 @@ public class Dealer {
         this.holeCardCounted = true;
     }
 
+    /**
+     * Returns the active {@link GameConfig} for this table.
+     *
+     * @return active {@link GameConfig}
+     */
     public GameConfig getConfig() {
         return config;
     }
@@ -123,6 +149,10 @@ public class Dealer {
         }
     }
 
+    /**
+     * Reveals the dealer's hole card and adds its Hi-Lo value to {@code runningCount}
+     * once per round (idempotent).
+     */
     public void revealHoleCard() {
         if (!this.holeCardCounted && this.hand != null && this.hand.getHole() != null) {
             this.runningCount += cardCount(this.hand.getHole());
@@ -131,9 +161,8 @@ public class Dealer {
     }
 
     /**
-     * LATE SURRENDER PHASE
-     * This is separate from deal() because standard Late Surrender can ONLY occur
-     * after the dealer checks the hole card and confirms they DO NOT have Blackjack.
+     * Triggers the Late Surrender phase for all players when late surrender is enabled
+     * and the dealer does not hold a natural Blackjack.
      */
     public void processLateSurrenderPhase() {
         if (this.lateSurrender && !hasBlackjack()) {
@@ -170,6 +199,11 @@ public class Dealer {
         return this.hand != null && this.hand.getScore() == 21 && this.hand.getHand().size() == 2;
     }
 
+    /**
+     * Draws a card from the shoe and updates the Hi-Lo {@code runningCount}.
+     *
+     * @return the drawn {@link Card}, or {@code null} if the shoe is empty
+     */
     public Card takeCard() {
         Card card = this.deck.takeCard();
         if (card == null) return null;
@@ -184,6 +218,12 @@ public class Dealer {
         return 0;
     }
 
+    /**
+     * Computes the floored Hi-Lo true count using floating-point decks remaining
+     * (clamped to a minimum divisor of {@code 0.25} decks).
+     *
+     * @return floored true count
+     */
     public int getTrueCount() {
         int cardsRemaining = this.deck.getDeck().size();
         if (cardsRemaining == 0) return runningCount;
@@ -191,14 +231,29 @@ public class Dealer {
         return (int) Math.floor(runningCount / decksRemaining);
     }
 
+    /**
+     * Checks whether the dealer's current hand is soft.
+     *
+     * @return {@code true} if the dealer's hand is non-null and soft
+     */
     public boolean isSoft() {
         return this.hand != null && this.hand.isSoft();
     }
 
+    /**
+     * Returns the list of bots seated at this table.
+     *
+     * @return seated {@link BlackjackBot} list
+     */
     public ArrayList<BlackjackBot> getPlayers() {
         return players;
     }
 
+    /**
+     * Returns the Blackjack point rank ({@code 1}–{@code 10}) of the dealer's face-up card.
+     *
+     * @return dealer upcard rank
+     */
     public int upCard() {
         return this.hand.getCard().getRank();
     }

@@ -13,6 +13,14 @@ can specify min, max, and step i.e. how much bet increases per TrueCount
 should re-add user-player back into new branch. can then have card counting training sim created???
 */
 
+/**
+ * Command-line entry point for the Blackjack card-counting simulator.
+ * Parses casino rules, shoe/shuffle options, bet spreads, anti-heat cover flags,
+ * bankroll, and deterministic seeding, initializes {@link BlackjackStrategyLoader},
+ * and delegates execution to {@link LaunchSimulation#main(GameConfig)}.
+ *
+ * @param args command-line flags configuring table rules, bots, and simulation size
+ */
 public static void main(String[] args) {
     GameConfig config;
     try {
@@ -49,10 +57,17 @@ public static void main(String[] args) {
     LaunchSimulation.main(config);
 }
 
+/**
+ * Parses command-line arguments into an immutable {@link GameConfig}.
+ *
+ * @param args CLI flags and values
+ * @return validated {@link GameConfig}
+ * @throws IllegalArgumentException if any flag or value is invalid
+ */
 static GameConfig parseArgs(String[] args) {
     // 1. Set default values
-    int numPlayers = 3;
-    int numDummy = 1;
+    int numPlayers = 1;
+    int numDummy = 4;
     double deckPenetrationPct = 75.0;
     Double cutDecksOverride = null;
     int shoeSize = 6;

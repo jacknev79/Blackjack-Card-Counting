@@ -136,8 +136,8 @@ public class MainTest {
     void testAllCasinoRuleCliFlagsParseAndExecuteCorrectly() {
         // 1. Default values
         GameConfig defaults = Main.parseArgs(new String[]{});
-        assertEquals(3, defaults.numPlayers());
-        assertEquals(1, defaults.numDummy());
+        assertEquals(1, defaults.numPlayers());
+        assertEquals(4, defaults.numDummy());
         assertEquals(75.0, defaults.deckPenetrationPct(), 1e-9);
         assertEquals(6, defaults.shoeSize());
         assertEquals(1000000, defaults.numGames());

@@ -9,7 +9,14 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+/**
+ * Multi-threaded simulation coordinator that runs {@link Game} instances across a fixed
+ * thread pool, aggregates per-game winnings and {@link SimulationStats}, and prints
+ * expected hourly value, Risk of Ruin, N0, SCORE, and True Count bucket breakdowns.
+ */
 public class LaunchSimulation {
+
+    private LaunchSimulation() {}
 
     private static long mixSeed(long baseSeed, long salt) {
         long z = baseSeed + salt * 0x9E3779B97F4A7C15L;
@@ -18,6 +25,12 @@ public class LaunchSimulation {
         return z ^ (z >>> 31);
     }
 
+    /**
+     * Executes {@code config.numGames()} simulated Blackjack shoes in parallel and prints
+     * the aggregated winnings, risk metrics, and True Count breakdown to standard output.
+     *
+     * @param config immutable simulation configuration
+     */
     public static void main(GameConfig config) {
 
         int NUM_PLAYERS = config.numPlayers();

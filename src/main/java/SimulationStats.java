@@ -3,8 +3,11 @@
  * and True Count bucket breakdowns for both individual counting seats and the pooled table.
  */
 public class SimulationStats {
+    /** Total number of True Count histogram buckets ({@code <= -3} through {@code >= +6}). */
     public static final int NUM_TC_BUCKETS = 10;
+    /** Standard {@code 5%} Risk of Ruin target threshold. */
     public static final double ROR_FIVE_PERCENT = 0.05;
+    /** Full-Kelly Risk of Ruin threshold ({@code e^-2}, approximately {@code 13.5335%}). */
     public static final double ROR_FULL_KELLY = Math.exp(-2.0); // ~13.5335%
 
     private static final String[] TC_BUCKET_LABELS = {
@@ -24,16 +27,40 @@ public class SimulationStats {
     private final double[] tcBucketSumBet = new double[NUM_TC_BUCKETS];
     private final double[] tcBucketSumNet = new double[NUM_TC_BUCKETS];
 
+    /**
+     * Creates an empty {@link SimulationStats} accumulator.
+     */
+    public SimulationStats() {}
+
+    /**
+     * Maps a pre-deal True Count to its histogram bucket index ({@code 0} to {@code NUM_TC_BUCKETS - 1}).
+     *
+     * @param trueCount pre-deal True Count
+     * @return bucket index in {@code [0, 9]}
+     */
     public static int tcBucketIndex(int trueCount) {
         if (trueCount <= -3) return 0;
         if (trueCount >= 6) return NUM_TC_BUCKETS - 1;
         return trueCount + 3;
     }
 
+    /**
+     * Returns the display label for a True Count bucket index.
+     *
+     * @param bucketIndex bucket index in {@code [0, 9]}
+     * @return formatted label string
+     */
     public static String tcBucketLabel(int bucketIndex) {
         return TC_BUCKET_LABELS[bucketIndex];
     }
 
+    /**
+     * Records one round's outcome for a single counting seat, updating variance and TC bucket totals.
+     *
+     * @param preDealTrueCount True Count prior to dealing the round
+     * @param initialBet       initial wager placed on the round
+     * @param netWinnings      net profit or loss for the seat in the round
+     */
     public void recordBotRound(int preDealTrueCount, int initialBet, double netWinnings) {
         this.botRounds++;
         this.botSumNet += netWinnings;
@@ -46,12 +73,22 @@ public class SimulationStats {
         this.tcBucketSumNet[bucket] += netWinnings;
     }
 
+    /**
+     * Records the pooled net winnings across all counting seats for one table round.
+     *
+     * @param tableNetWinnings combined net profit or loss of all counting seats in the round
+     */
     public void recordTableRound(double tableNetWinnings) {
         this.tableRounds++;
         this.tableSumNet += tableNetWinnings;
         this.tableSumNetSq += tableNetWinnings * tableNetWinnings;
     }
 
+    /**
+     * Merges another {@link SimulationStats} instance into this accumulator.
+     *
+     * @param other another stats accumulator (ignored if {@code null})
+     */
     public void merge(SimulationStats other) {
         if (other == null) return;
         this.botRounds += other.botRounds;
@@ -70,6 +107,20 @@ public class SimulationStats {
         }
     }
 
+    /**
+     * Immutable summary of advantage-play risk and return metrics.
+     *
+     * @param rounds           total rounds observed
+     * @param meanPerRound     expected value per round
+     * @param variancePerRound variance per round
+     * @param sdPerRound       standard deviation per round
+     * @param evPerHour        expected value per hour
+     * @param sdPerHour        standard deviation per hour
+     * @param sdPer100Rounds   standard deviation per 100 rounds
+     * @param n0               rounds required to overcome 1 standard deviation ({@code variance / mean^2})
+     * @param score            standardized hourly win rate ({@code 1,000,000 / N0})
+     * @param di               Desirability Index ({@code sqrt(SCORE)})
+     */
     public record RiskMetrics(
             long rounds,
             double meanPerRound,
@@ -82,6 +133,15 @@ public class SimulationStats {
             double score,
             double di
     ) {
+        /**
+         * Computes {@link RiskMetrics} from accumulated round sums and table speed.
+         *
+         * @param rounds        number of rounds
+         * @param sumNet        sum of per-round net winnings
+         * @param sumNetSq      sum of squared per-round net winnings
+         * @param roundsPerHour simulated rounds played per hour
+         * @return computed {@link RiskMetrics}
+         */
         public static RiskMetrics compute(long rounds, double sumNet, double sumNetSq, double roundsPerHour) {
             if (rounds <= 0) {
                 return new RiskMetrics(0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, Double.POSITIVE_INFINITY, 0.0, 0.0);
@@ -104,6 +164,12 @@ public class SimulationStats {
             return new RiskMetrics(rounds, mean, variance, sd, evHr, sdHr, sd100, n0, score, di);
         }
 
+        /**
+         * Computes closed-form theoretical Risk of Ruin {@code exp(-2 * EV * bankroll / variance)}.
+         *
+         * @param bankroll total bankroll in currency units
+         * @return Risk of Ruin probability in {@code [0.0, 1.0]}
+         */
         public double theoreticalRoR(double bankroll) {
             if (bankroll <= 0.0) return 1.0;
             if (meanPerRound <= 0.0) return 1.0;
@@ -111,6 +177,13 @@ public class SimulationStats {
             return Math.exp((-2.0 * meanPerRound * bankroll) / variancePerRound);
         }
 
+        /**
+         * Computes the bankroll required to achieve a target Risk of Ruin.
+         *
+         * @param targetRoR desired Risk of Ruin strictly inside {@code (0.0, 1.0)}
+         * @return required bankroll (or {@link Double#POSITIVE_INFINITY} if EV is non-positive)
+         * @throws IllegalArgumentException if {@code targetRoR} is not in {@code (0, 1)}
+         */
         public double bankrollForRoR(double targetRoR) {
             if (targetRoR <= 0.0 || targetRoR >= 1.0) {
                 throw new IllegalArgumentException("targetRoR must be strictly between 0 and 1");
@@ -121,20 +194,82 @@ public class SimulationStats {
         }
     }
 
+    /**
+     * Computes risk metrics on a per-counting-seat basis.
+     *
+     * @param roundsPerHour simulated rounds played per hour
+     * @return per-bot {@link RiskMetrics}
+     */
     public RiskMetrics perBotMetrics(double roundsPerHour) {
         return RiskMetrics.compute(botRounds, botSumNet, botSumNetSq, roundsPerHour);
     }
 
+    /**
+     * Computes risk metrics for all counting seats pooled together per table round.
+     *
+     * @param roundsPerHour simulated rounds played per hour
+     * @return pooled-table {@link RiskMetrics}
+     */
     public RiskMetrics pooledTableMetrics(double roundsPerHour) {
         return RiskMetrics.compute(tableRounds, tableSumNet, tableSumNetSq, roundsPerHour);
     }
 
+    /**
+     * Returns total counting-bot seat rounds recorded.
+     *
+     * @return bot round count
+     */
     public long getBotRounds() { return botRounds; }
+
+    /**
+     * Returns total net winnings across all counting-bot seat rounds.
+     *
+     * @return sum of bot net winnings
+     */
     public double getBotSumNet() { return botSumNet; }
+
+    /**
+     * Returns total initial wagers placed across all counting-bot seat rounds.
+     *
+     * @return sum of initial wagers
+     */
     public double getBotSumWagered() { return botSumWagered; }
+
+    /**
+     * Returns total table rounds recorded with at least one counting seat.
+     *
+     * @return table round count
+     */
     public long getTableRounds() { return tableRounds; }
+
+    /**
+     * Returns total pooled counting-seat net winnings across all table rounds.
+     *
+     * @return sum of table net winnings
+     */
     public double getTableSumNet() { return tableSumNet; }
+
+    /**
+     * Returns the number of counting-seat rounds observed in {@code bucketIndex}.
+     *
+     * @param bucketIndex bucket index {@code [0, 9]}
+     * @return round count
+     */
     public long getTcBucketRounds(int bucketIndex) { return tcBucketRounds[bucketIndex]; }
+
+    /**
+     * Returns total initial wagers placed in {@code bucketIndex}.
+     *
+     * @param bucketIndex bucket index {@code [0, 9]}
+     * @return sum of initial bets
+     */
     public double getTcBucketSumBet(int bucketIndex) { return tcBucketSumBet[bucketIndex]; }
+
+    /**
+     * Returns total net winnings earned in {@code bucketIndex}.
+     *
+     * @param bucketIndex bucket index {@code [0, 9]}
+     * @return sum of net winnings
+     */
     public double getTcBucketSumNet(int bucketIndex) { return tcBucketSumNet[bucketIndex]; }
 }

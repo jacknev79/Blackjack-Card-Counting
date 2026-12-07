@@ -16,18 +16,40 @@ public class DummyBot extends BlackjackBot {
     private final Random random;
     private final double randomPlayProbability;
 
+    /**
+     * Creates a dummy bot with default ID {@code -1} and {@code 25%} random-play probability.
+     */
     public DummyBot() {
         this(-1, null, DEFAULT_RANDOM_PLAY_PROBABILITY);
     }
 
+    /**
+     * Creates a dummy bot with the given ID (normalized to negative) and {@code 25%} random-play probability.
+     *
+     * @param id bot identifier (converted to negative if {@code >= 0})
+     */
     public DummyBot(int id) {
         this(id, null, DEFAULT_RANDOM_PLAY_PROBABILITY);
     }
 
+    /**
+     * Creates a dummy bot with the given ID and custom random-play probability.
+     *
+     * @param id                    bot identifier (converted to negative if {@code >= 0})
+     * @param randomPlayProbability probability in {@code [0.0, 1.0]} of deviating randomly from basic strategy
+     */
     public DummyBot(int id, double randomPlayProbability) {
         this(id, null, randomPlayProbability);
     }
 
+    /**
+     * Creates a dummy bot with a custom RNG and random-play probability.
+     *
+     * @param id                    bot identifier (converted to negative if {@code >= 0})
+     * @param random                optional RNG instance; uses {@link ThreadLocalRandom#current()} if {@code null}
+     * @param randomPlayProbability probability in {@code [0.0, 1.0]} of deviating randomly from basic strategy
+     * @throws IllegalArgumentException if {@code randomPlayProbability} is outside {@code [0.0, 1.0]}
+     */
     public DummyBot(int id, Random random, double randomPlayProbability) {
         // Ensure botId is always negative so Game.printFinalStats() excludes dummy bots
         super(id < 0 ? id : (id == 0 ? -1 : -id));
