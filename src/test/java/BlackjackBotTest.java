@@ -856,4 +856,42 @@ public class BlackjackBotTest {
         assertTrue(strictBot.isSplittable(new Hand(new Card('H', "K"), new Card('D', "K"), 100), strictConfig),
                 "--strict-rank-split must allow K + K");
     }
+
+    @Test
+    void testAntiHeatCoverRulesSuppressTenSplitsInsuranceAndBetJumps() {
+        GameConfig.CoverRules allCover = new GameConfig.CoverRules(true, true, 2.0, true, true);
+        GameConfig coverConfig = new GameConfig(1, 0, 75.0, 2, 1, false, false, false,
+                false, 0, false, false, false, GameConfig.DoubleRule.ANY, GameConfig.BlackjackPayout.THREE_TO_TWO,
+                0, false, GameConfig.BetSpread.DEFAULT, 0, null, null, allCover);
+        BlackjackStrategyLoader.initialize(coverConfig);
+
+        // 1. --no-split-tens removes 20 vs 5/6 split deviations
+        BlackjackBot coverBot = new BlackjackBot(1);
+        ArrayList<BlackjackBot> list = new ArrayList<>();
+        list.add(coverBot);
+        Dealer d = new Dealer(list, coverConfig);
+        d.hand = new Hand(new Card('S', "6"), new Card('C', "10"), 0);
+        d.deck.getDeck().clear();
+        for (int i = 0; i < 52; i++) d.deck.getDeck().add(new Card('C', "8"));
+        d.runningCount = 5; // TC = +5
+        coverBot.addHand(new Hand(new Card('H', "10"), new Card('D', "10"), 100));
+        coverBot.play(d);
+        assertEquals(1, coverBot.getHands().size(), "--no-split-tens must stand on 10,10 vs 6 even at TC +5");
+        assertEquals(20, coverBot.getHands().getFirst().getScore());
+
+        // 2. --no-insurance declines insurance even at TC +5
+        assertFalse(coverBot.takeInsurance(5), "--no-insurance must always decline insurance");
+
+        // 3. --max-bet-jump 2.0 caps jump from 25 -> 400 down to 50 after push (net 0)
+        coverBot.recordRoundOutcome(25, 0.0);
+        assertEquals(50, coverBot.enterBet(4), "--max-bet-jump 2.0 must cap 25 -> 400 to 50");
+
+        // 4. --no-raise-after-loss blocks any bet increase after losing previous round
+        coverBot.recordRoundOutcome(50, -50.0);
+        assertEquals(50, coverBot.enterBet(5), "--no-raise-after-loss must keep bet at 50 after a loss");
+
+        // 5. --no-drop-after-win prevents dropping bet after winning previous round
+        coverBot.recordRoundOutcome(200, 200.0);
+        assertEquals(200, coverBot.enterBet(-2), "--no-drop-after-win must keep bet at 200 after a win");
+    }
 }
