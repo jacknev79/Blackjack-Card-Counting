@@ -1,7 +1,45 @@
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+
 public class LaunchSimulationTest {
+
+    private PrintStream originalOut;
+
+    @BeforeEach
+    void saveSystemOut() {
+        originalOut = System.out;
+    }
+
+    @AfterEach
+    void restoreSystemOutAndStrategy() {
+        System.setOut(originalOut);
+        BlackjackStrategyLoader.initialize(new GameConfig(1, 0, 10, 1, 1, false, false, false));
+    }
+
+    private String captureSimulationOutput(GameConfig config) {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+        LaunchSimulation.main(config);
+        return buffer.toString(StandardCharsets.UTF_8);
+    }
+
+    private double extractMetric(String output, String labelPrefix) {
+        for (String line : output.lines().toList()) {
+            if (line.startsWith(labelPrefix)) {
+                return Double.parseDouble(line.substring(labelPrefix.length()).trim());
+            }
+        }
+        fail("Missing expected summary line starting with '" + labelPrefix + "' in output:\n" + output);
+        return Double.NaN;
+    }
 
     @Test
     void testMainExecutionCompletesWithoutCrashing() {
@@ -24,5 +62,164 @@ public class LaunchSimulationTest {
         assertDoesNotThrow(() -> {
             LaunchSimulation.main(dummySimConfig);
         });
+    }
+
+    @Test
+    void testSummaryOutputOmitsDummyLinesWhenNumDummyIsZero() {
+        GameConfig noDummyConfig = new GameConfig(1, 0, 40, 1, 4, false, false, false);
+        BlackjackStrategyLoader.initialize(noDummyConfig);
+
+        String output = captureSimulationOutput(noDummyConfig);
+
+        assertTrue(output.contains("Starting 4 games across "));
+        assertTrue(output.contains("All simulations have successfully completed."));
+
+        double avg = extractMetric(output, "Average table winnings per game: ");
+        double lowest = extractMetric(output, "Lowest table winnings in a game: ");
+        double highest = extractMetric(output, "Highest table winnings in a game: ");
+        double hourly = extractMetric(output, "Your Expected Earnings per hour is: ");
+
+        assertTrue(Double.isFinite(avg));
+        assertTrue(Double.isFinite(hourly));
+        assertTrue(lowest <= avg + 1e-9, "Lowest must be <= average");
+        assertTrue(avg <= highest + 1e-9, "Average must be <= highest");
+
+        assertFalse(output.contains("Average dummy bot table winnings per game:"),
+                "Dummy summary lines must be omitted when numDummy == 0");
+        assertFalse(output.contains("Dummy bots Expected Earnings per hour is:"),
+                "Dummy hourly line must be omitted when numDummy == 0");
+    }
+
+    @Test
+    void testSummaryOutputIncludesDummyLinesWhenNumDummyGreaterThanZero() {
+        GameConfig withDummyConfig = new GameConfig(1, 2, 10, 2, 4, false, true, true);
+        BlackjackStrategyLoader.initialize(withDummyConfig);
+
+        String output = captureSimulationOutput(withDummyConfig);
+
+        assertTrue(output.contains("All simulations have successfully completed."));
+        double avgCounter = extractMetric(output, "Average table winnings per game: ");
+        double avgDummy = extractMetric(output, "Average dummy bot table winnings per game: ");
+        double dummyHourly = extractMetric(output, "Dummy bots Expected Earnings per hour is: ");
+
+        assertTrue(Double.isFinite(avgCounter));
+        assertTrue(Double.isFinite(avgDummy));
+        assertTrue(Double.isFinite(dummyHourly));
+    }
+
+    @Test
+    void testLosingGamesAccuratelyReportNegativeHighestLowestAndNegativeHourlyValue() {
+        // 4-deck shoe with high penetration (~45+ rounds per shoe) and forced surrender/hit-to-bust
+        // guarantees every single game finishes with strictly negative winnings.
+        GameConfig losingConfig = new GameConfig(1, 0, 95.0, 4, 4, true, false, false);
+        BlackjackStrategyLoader.initialize(losingConfig);
+
+        BlackjackStrategyLoader loader = BlackjackStrategyLoader.getInstance();
+        String[] upcards = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
+        for (String up : upcards) {
+            loader.getSplitStrategy().put(up, new HashMap<>());
+
+            HashMap<String, Boolean> surrMap = new HashMap<>();
+            HashMap<String, String> hardMap = new HashMap<>();
+            for (int score = 4; score <= 20; score++) {
+                surrMap.put(String.valueOf(score), Boolean.TRUE);
+                hardMap.put(String.valueOf(score), "H");
+            }
+            loader.getSurrenderStrategy().put(up, surrMap);
+            loader.getHardStrategy().put(up, hardMap);
+
+            HashMap<String, String> softMap = new HashMap<>();
+            for (int other = 2; other <= 9; other++) {
+                softMap.put(String.valueOf(other), "H");
+            }
+            loader.getSoftStrategy().put(up, softMap);
+        }
+        for (HashMap<String, HashMap<String, String>> devMap : loader.getDeviationStrategies()) {
+            devMap.clear();
+        }
+
+        String output = captureSimulationOutput(losingConfig);
+
+        double avg = extractMetric(output, "Average table winnings per game: ");
+        double lowest = extractMetric(output, "Lowest table winnings in a game: ");
+        double highest = extractMetric(output, "Highest table winnings in a game: ");
+        double hourly = extractMetric(output, "Your Expected Earnings per hour is: ");
+
+        assertTrue(highest < 0.0, "Highest winnings must still be negative when all games lose");
+        assertTrue(lowest <= avg + 1e-9, "Lowest must be <= average");
+        assertTrue(avg <= highest + 1e-9, "Average must be <= highest");
+        assertTrue(hourly < 0.0, "Expected hourly value must be negative when games lose");
+    }
+
+    @Test
+    void testZeroGamesEdgeCaseCompletesCleanlyWithZeroOutputs() {
+        GameConfig zeroGamesConfig = new GameConfig(1, 2, 10, 1, 0, false, false, false);
+        BlackjackStrategyLoader.initialize(zeroGamesConfig);
+
+        String output = captureSimulationOutput(zeroGamesConfig);
+
+        assertTrue(output.contains("Starting 0 games across "));
+        assertTrue(output.contains("All simulations have successfully completed."));
+
+        assertEquals(0.0, extractMetric(output, "Average table winnings per game: "), 1e-9);
+        assertEquals(0.0, extractMetric(output, "Lowest table winnings in a game: "), 1e-9);
+        assertEquals(0.0, extractMetric(output, "Highest table winnings in a game: "), 1e-9);
+        assertEquals(0.0, extractMetric(output, "Your Expected Earnings per hour is: "), 1e-9);
+        assertEquals(0.0, extractMetric(output, "Average dummy bot table winnings per game: "), 1e-9);
+        assertEquals(0.0, extractMetric(output, "Dummy bots Expected Earnings per hour is: "), 1e-9);
+    }
+
+    @Test
+    void testDummyOnlyAndSingleGameAndZeroHoursEdgeCases() {
+        // 1. Dummy-only simulation (NUM_PLAYERS == 0, NUM_DUMMY == 2, NUM_GAMES == 3)
+        GameConfig dummyOnlyConfig = new GameConfig(0, 2, 10, 1, 3, false, false, false);
+        BlackjackStrategyLoader.initialize(dummyOnlyConfig);
+        String dummyOutput = captureSimulationOutput(dummyOnlyConfig);
+
+        assertEquals(0.0, extractMetric(dummyOutput, "Average table winnings per game: "), 1e-9);
+        assertEquals(0.0, extractMetric(dummyOutput, "Lowest table winnings in a game: "), 1e-9);
+        assertEquals(0.0, extractMetric(dummyOutput, "Highest table winnings in a game: "), 1e-9);
+        assertEquals(0.0, extractMetric(dummyOutput, "Your Expected Earnings per hour is: "), 1e-9);
+        assertTrue(Double.isFinite(extractMetric(dummyOutput, "Average dummy bot table winnings per game: ")));
+        assertTrue(Double.isFinite(extractMetric(dummyOutput, "Dummy bots Expected Earnings per hour is: ")));
+
+        // 2. Single game (NUM_GAMES == 1): lowest == avg == highest
+        GameConfig singleGameConfig = new GameConfig(1, 0, 20, 1, 1, false, false, false);
+        String singleOutput = captureSimulationOutput(singleGameConfig);
+        double singleAvg = extractMetric(singleOutput, "Average table winnings per game: ");
+        double singleLow = extractMetric(singleOutput, "Lowest table winnings in a game: ");
+        double singleHigh = extractMetric(singleOutput, "Highest table winnings in a game: ");
+        assertEquals(singleLow, singleAvg, 1e-9);
+        assertEquals(singleHigh, singleAvg, 1e-9);
+
+        // 3. NUM_GAMES > 0 with sumHours == 0 (0% penetration -> cut card == full shoe -> 0 hands played per game)
+        GameConfig zeroHoursConfig = new GameConfig(1, 1, 0.0, 1, 2, false, false, false);
+        String zeroHoursOutput = captureSimulationOutput(zeroHoursConfig);
+        assertEquals(0.0, extractMetric(zeroHoursOutput, "Your Expected Earnings per hour is: "), 1e-9);
+        assertEquals(0.0, extractMetric(zeroHoursOutput, "Dummy bots Expected Earnings per hour is: "), 1e-9);
+    }
+
+    @Test
+    void testInterruptedThreadAndWorkerFailureThrowRuntimeExceptions() throws Exception {
+        // 1. InterruptedException branch
+        GameConfig okConfig = new GameConfig(1, 0, 50, 1, 1, false, false, false);
+        BlackjackStrategyLoader.initialize(okConfig);
+        Thread.currentThread().interrupt();
+        try {
+            RuntimeException ex = assertThrows(RuntimeException.class, () -> LaunchSimulation.main(okConfig));
+            assertTrue(ex.getMessage().contains("Simulation interrupted!"));
+            assertTrue(Thread.currentThread().isInterrupted(), "Interrupt flag must be preserved");
+        } finally {
+            Thread.interrupted(); // Clear interrupt status so subsequent tests are unaffected
+        }
+
+        // 2. ExecutionException branch (worker fails because BlackjackStrategyLoader.instance is null)
+        Field instanceField = BlackjackStrategyLoader.class.getDeclaredField("instance");
+        instanceField.setAccessible(true);
+        instanceField.set(null, null);
+
+        RuntimeException workerEx = assertThrows(RuntimeException.class, () -> LaunchSimulation.main(okConfig));
+        assertTrue(workerEx.getMessage().contains("Simulation worker failed!"));
+        assertInstanceOf(IllegalStateException.class, workerEx.getCause());
     }
 }
