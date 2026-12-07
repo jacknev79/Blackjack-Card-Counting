@@ -291,6 +291,19 @@ public class BlackjackStrategyLoader {
     private void applyRuleOverlays() {
         applyDasSplitOverlay();
         applyDoubleRuleOverlay();
+        applyCoverOverlays();
+    }
+
+    private void applyCoverOverlays() {
+        if (config.coverRules().noSplitTens()) {
+            for (HashMap<String, HashMap<String, String>> tcMap : deviationStrategies) {
+                for (HashMap<String, String> upcardMap : tcMap.values()) {
+                    if ("split".equalsIgnoreCase(upcardMap.get("20"))) {
+                        upcardMap.remove("20");
+                    }
+                }
+            }
+        }
     }
 
     private void applyDasSplitOverlay() {

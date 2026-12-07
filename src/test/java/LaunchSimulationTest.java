@@ -222,4 +222,45 @@ public class LaunchSimulationTest {
         assertTrue(workerEx.getMessage().contains("Simulation worker failed!"));
         assertInstanceOf(IllegalStateException.class, workerEx.getCause());
     }
+
+    @Test
+    void testSeededSimulationIsDeterministicAndPrintsRiskMetricsAndTcTable() {
+        GameConfig seeded = new GameConfig(
+                2, 1, 75.0, 2, 15,
+                false, true, false,
+                true, 4, false, false, false,
+                GameConfig.DoubleRule.ANY, GameConfig.BlackjackPayout.THREE_TO_TWO,
+                1, false,
+                GameConfig.BetSpread.linear(25, 100, 400),
+                500, 20000.0, 424242L
+        );
+        BlackjackStrategyLoader.initialize(seeded);
+
+        String run1 = captureSimulationOutput(seeded);
+        String run2 = captureSimulationOutput(seeded);
+
+        assertEquals(run1, run2, "Same --seed must produce byte-for-byte identical simulation output");
+
+        // Verify Phase 2 risk sections & TC bucket table are present
+        assertTrue(run1.contains("--- Per Counting Bot Risk Metrics ---"));
+        assertTrue(run1.contains("--- Pooled Table Risk Metrics (2 counting seats) ---"));
+        assertTrue(run1.contains("Theoretical RoR (Bankroll 20000.00):"));
+        assertTrue(run1.contains("Required Bankroll -> 5% RoR:"));
+        assertTrue(run1.contains("--- True Count Bucket Breakdown (Per Counting Seat) ---"));
+        assertTrue(run1.contains("<= -3"));
+        assertTrue(run1.contains(">= +6"));
+
+        // Different seed produces different results
+        GameConfig differentSeed = new GameConfig(
+                2, 1, 75.0, 2, 15,
+                false, true, false,
+                true, 4, false, false, false,
+                GameConfig.DoubleRule.ANY, GameConfig.BlackjackPayout.THREE_TO_TWO,
+                1, false,
+                GameConfig.BetSpread.linear(25, 100, 400),
+                500, 20000.0, 999999L
+        );
+        String run3 = captureSimulationOutput(differentSeed);
+        assertNotEquals(run1, run3, "Different seeds should produce different simulation runs");
+    }
 }

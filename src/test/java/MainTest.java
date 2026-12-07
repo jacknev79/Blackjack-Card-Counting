@@ -241,6 +241,84 @@ public class MainTest {
     }
 
     @Test
+    void testPhase2BetSpreadBankrollTableMaxAndSeedCliFlags() {
+        // 1. Linear spread + tableMax + bankroll + seed
+        GameConfig linear = Main.parseArgs(new String[]{
+                "-p", "2", "-d", "1", "-s", "2", "-g", "3",
+                "--min-bet", "15", "--bet-per-tc", "50", "--max-bet", "250",
+                "--table-max", "200", "--bankroll", "15000", "--seed", "123456789"
+        });
+        assertEquals(15, linear.betSpread().minBet());
+        assertEquals(50, linear.betSpread().betPerTc());
+        assertEquals(250, linear.betSpread().maxBet());
+        assertEquals(200, linear.tableMax());
+        assertEquals(15000.0, linear.bankroll(), 1e-9);
+        assertEquals(123456789L, linear.seed());
+        assertEquals(15, linear.applyTableMax(linear.betSpread().betForTrueCount(0)));
+        assertEquals(200, linear.applyTableMax(linear.betSpread().betForTrueCount(5)));
+
+        // 2. Explicit --ramp overrides linear flags
+        GameConfig ramped = Main.parseArgs(new String[]{
+                "--min-bet", "10", "--bet-per-tc", "50",
+                "--ramp", "0:25,1:75,2:150,4:300",
+                "--table-max", "500", "-g", "2"
+        });
+        assertNotNull(ramped.betSpread().explicitRamp());
+        assertEquals(25, ramped.betSpread().betForTrueCount(0));
+        assertEquals(75, ramped.betSpread().betForTrueCount(1));
+        assertEquals(150, ramped.betSpread().betForTrueCount(3));
+        assertEquals(300, ramped.betSpread().betForTrueCount(6));
+
+        // 3. End-to-end Main.main execution prints Phase 2 banner + risk metrics + TC table
+        String output = runMainInProcess(
+                "-p", "1", "-d", "1", "-s", "2", "-g", "3",
+                "--ramp", "0:25,1:100,3:300", "--table-max", "250",
+                "--bankroll", "10000", "--seed", "77"
+        );
+        assertTrue(output.contains("Bet Spread: ramp[0:25,1:100,3:300] | Table Max: 250 | Bankroll: 10000.0 | Seed: 77"));
+        assertTrue(output.contains("--- Per Counting Bot Risk Metrics ---"));
+        assertTrue(output.contains("--- True Count Bucket Breakdown (Per Counting Seat) ---"));
+
+        // 4. Invalid Phase 2 flag values
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--min-bet", "0"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--bet-per-tc", "-5"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--min-bet", "50", "--max-bet", "25"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--ramp", "bad"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--table-max", "-1"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--bankroll", "0"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--seed", "not-a-long"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--seed"}));
+    }
+
+    @Test
+    void testAntiHeatCoverCliFlagsParseValidateAndExecute() {
+        GameConfig cover = Main.parseArgs(new String[]{
+                "-p", "1", "-d", "0", "-s", "2", "-g", "2",
+                "--no-split-tens", "--no-insurance", "--max-bet-jump", "2.0",
+                "--no-raise-after-loss", "--no-drop-after-win", "--seed", "99"
+        });
+        assertTrue(cover.coverRules().noSplitTens());
+        assertTrue(cover.coverRules().noInsurance());
+        assertEquals(2.0, cover.coverRules().maxBetJumpMultiplier(), 1e-9);
+        assertTrue(cover.coverRules().noRaiseAfterLoss());
+        assertTrue(cover.coverRules().noDropAfterWin());
+        assertTrue(cover.coverRules().anyEnabled());
+
+        String output = runMainInProcess(
+                "-p", "1", "-d", "0", "-s", "2", "-g", "2",
+                "--no-split-tens", "--no-insurance", "--max-bet-jump", "2.0",
+                "--no-raise-after-loss", "--no-drop-after-win", "--seed", "99"
+        );
+        assertTrue(output.contains("Cover: no-split-tens, no-insurance, max-bet-jump=2.0x, no-raise-after-loss, no-drop-after-win"));
+        assertTrue(output.contains("All simulations have successfully completed."));
+
+        // Invalid --max-bet-jump values (< 1.0 when non-zero, negative, NaN, missing)
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--max-bet-jump", "0.5"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--max-bet-jump", "-2"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseArgs(new String[]{"--max-bet-jump"}));
+    }
+
+    @Test
     void testUnknownFlagExitsWithCodeOneInChildJvm() throws Exception {
         ProcessResult result = runMainInChildJvm("--bad");
 

@@ -21,6 +21,8 @@ import java.util.HashMap;
 public class BlackjackBot extends Player {
     private int botId;
     protected final BlackjackStrategyLoader strategy;
+    private int lastRoundBet = 0;
+    private double lastRoundNet = 0.0;
 
     public BlackjackBot(int id) {
         super(";");
@@ -147,16 +149,23 @@ public class BlackjackBot extends Player {
     }
 
     public boolean takeInsurance(int trueCount) {
-        // Nb will be changed when true/ running count is implemented
-        if (trueCount >= 3) return true;
-        return false;
+        if (strategy.getConfig().coverRules().noInsurance()) {
+            return false;
+        }
+        return trueCount >= 3;
     }
 
     @Override
     public int enterBet(int trueCount) {
-        // bet increases by 100 for each truecount
-        if (trueCount <= 0) return 25;
-        return 100 * trueCount;
+        GameConfig cfg = strategy.getConfig();
+        int targetBet = cfg.betSpread().betForTrueCount(trueCount);
+        int coveredBet = cfg.coverRules().applyBetCover(targetBet, lastRoundBet, lastRoundNet);
+        return cfg.applyTableMax(coveredBet);
+    }
+
+    public void recordRoundOutcome(int initialBet, double netWinnings) {
+        this.lastRoundBet = initialBet;
+        this.lastRoundNet = netWinnings;
     }
 
     public void checkSurrender(Dealer dealer) {

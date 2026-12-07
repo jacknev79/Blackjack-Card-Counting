@@ -1,4 +1,5 @@
 import java.util.ArrayList;
+import java.util.Random;
 
 public class Game implements Runnable {
     public static final int CSM_ROUNDS_PER_GAME = 50;
@@ -6,6 +7,7 @@ public class Game implements Runnable {
     private Dealer dealer;
     private ArrayList<BlackjackBot> players;
     private final GameConfig config;
+    private final SimulationStats stats;
     private int gameId; // Added to identify which game thread is printing
     private double totalWinnings;
     private double dummyWinnings;
@@ -16,11 +18,16 @@ public class Game implements Runnable {
     private int NUM_PLAYERS;
 
     public Game(int gameId, ArrayList<BlackjackBot> players, GameConfig config) {
+        this(gameId, players, config, null);
+    }
+
+    public Game(int gameId, ArrayList<BlackjackBot> players, GameConfig config, Random shuffleRandom) {
         this.gameId = gameId;
         this.players = players;
         this.config = config;
+        this.stats = new SimulationStats();
         // Connect the players to the dealer
-        this.dealer = new Dealer(players, config);
+        this.dealer = new Dealer(players, config, shuffleRandom);
         this.totalHands = 0;
         this.totalDummyHands = 0;
         this.hoursSpentCounting = 0;
@@ -44,8 +51,14 @@ public class Game implements Runnable {
     public void runSimulation() {
         int minCardsForRound = (players.size() + 1) * 2;
         int roundsPlayed = 0;
+        double[] preRoundWinnings = new double[players.size()];
 
         while (shouldContinueShoe(roundsPlayed, minCardsForRound)) {
+            int preDealTrueCount = this.dealer.getTrueCount();
+            for (int i = 0; i < players.size(); i++) {
+                preRoundWinnings[i] = players.get(i).getWinnings();
+            }
+
             // 1. Dealer deals the initial 2 cards to everyone
             this.dealer.deal();
             if (dealer.hand == null) {
@@ -54,6 +67,7 @@ public class Game implements Runnable {
             if (dealer.hasBlackjack()) {
                 dealer.revealHoleCard();
                 resolveRound(21);
+                recordRoundStats(preDealTrueCount, preRoundWinnings);
                 recordHandsAndFinishRound();
                 roundsPlayed++;
                 if (config.csm()) {
@@ -83,7 +97,8 @@ public class Game implements Runnable {
             // 5. Resolve winnings
             resolveRound(dealerScore);
 
-            // 6. Cleanup hands for the next round
+            // 6. Record per-round variance & TC bucket stats, then cleanup hands
+            recordRoundStats(preDealTrueCount, preRoundWinnings);
             recordHandsAndFinishRound();
             roundsPlayed++;
             if (config.csm()) {
@@ -93,6 +108,24 @@ public class Game implements Runnable {
 
         // --- END OF SIMULATION FOR THIS GAME ---
         printFinalStats();
+    }
+
+    private void recordRoundStats(int preDealTrueCount, double[] preRoundWinnings) {
+        double tableCountingNet = 0.0;
+        boolean hasCountingSeat = false;
+        for (int i = 0; i < players.size(); i++) {
+            BlackjackBot p = players.get(i);
+            if (p.getBotId() >= 0) {
+                hasCountingSeat = true;
+                double botNet = p.getWinnings() - preRoundWinnings[i];
+                stats.recordBotRound(preDealTrueCount, p.getBet(), botNet);
+                p.recordRoundOutcome(p.getBet(), botNet);
+                tableCountingNet += botNet;
+            }
+        }
+        if (hasCountingSeat) {
+            stats.recordTableRound(tableCountingNet);
+        }
     }
 
     private boolean shouldContinueShoe(int roundsPlayed, int minCardsForRound) {
@@ -209,5 +242,9 @@ public class Game implements Runnable {
 
     public double getHoursSpentCounting() {
         return hoursSpentCounting;
+    }
+
+    public SimulationStats getStats() {
+        return stats;
     }
 }

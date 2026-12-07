@@ -187,8 +187,9 @@ public class DummyBot extends BlackjackBot {
 
     @Override
     public int enterBet(int trueCount) {
-        // Bet size is chosen pseudo-randomly and never depends on trueCount
-        return BET_OPTIONS[rng().nextInt(BET_OPTIONS.length)];
+        // Bet size is chosen pseudo-randomly and never depends on trueCount; capped by tableMax if configured
+        int rawBet = BET_OPTIONS[rng().nextInt(BET_OPTIONS.length)];
+        return strategy.getConfig().applyTableMax(rawBet);
     }
 
     @Override

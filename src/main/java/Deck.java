@@ -1,5 +1,6 @@
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
 
 public class Deck {
@@ -16,10 +17,18 @@ public class Deck {
     }
 
     private void shuffle(){
-        Collections.shuffle(deck, ThreadLocalRandom.current());
+        shuffle(null);
+    }
+
+    private void shuffle(Random random){
+        Collections.shuffle(deck, random != null ? random : ThreadLocalRandom.current());
     }
 
     public Deck(int shoeSize) {
+        this(shoeSize, null);
+    }
+
+    public Deck(int shoeSize, Random random) {
         for (int i = 0; i != shoeSize; i++){
             for (int j = 0; j != 4; j++){
                 char suit = switch (j) {
@@ -42,7 +51,7 @@ public class Deck {
                 }
             }
         }
-        shuffle();
+        shuffle(random);
     }
     public ArrayList<Card> getDeck() {
         return deck;

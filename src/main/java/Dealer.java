@@ -1,10 +1,12 @@
 import java.util.ArrayList;
+import java.util.Random;
 
 public class Dealer {
     Deck deck;
     Hand hand;
     ArrayList<BlackjackBot> players;
     final GameConfig config;
+    private final Random shuffleRandom;
     int shoeSize;
     int runningCount;
     int trueCount;
@@ -16,8 +18,13 @@ public class Dealer {
     private boolean holeCardCounted;
 
     public Dealer(ArrayList<BlackjackBot> players, GameConfig config) {
+        this(players, config, null);
+    }
+
+    public Dealer(ArrayList<BlackjackBot> players, GameConfig config, Random shuffleRandom) {
         this.players = players;
         this.config = config;
+        this.shuffleRandom = shuffleRandom;
         this.shoeSize = config.shoeSize();
         this.runningCount = 0;
         this.trueCount = 0;
@@ -28,7 +35,7 @@ public class Dealer {
         this.earlySurrender = config.earlySurrender();
         this.lateSurrender = config.lateSurrender();
 
-        this.deck = new Deck(this.shoeSize);
+        this.deck = new Deck(this.shoeSize, this.shuffleRandom);
         burnCards(config.burnCards());
     }
 
@@ -41,7 +48,7 @@ public class Dealer {
     }
 
     public void resetShoeForCsm() {
-        this.deck = new Deck(this.shoeSize);
+        this.deck = new Deck(this.shoeSize, this.shuffleRandom);
         burnCards(this.config.burnCards());
         this.runningCount = 0;
         this.trueCount = 0;
@@ -56,7 +63,7 @@ public class Dealer {
         // 0. All players place their bets BEFORE any cards in this round are dealt or counted
         int preDealTrueCount = getTrueCount();
         for (BlackjackBot player : this.players) {
-            int bet = player.enterBet(preDealTrueCount);
+            int bet = config.applyTableMax(player.enterBet(preDealTrueCount));
             player.setBet(bet);
         }
 

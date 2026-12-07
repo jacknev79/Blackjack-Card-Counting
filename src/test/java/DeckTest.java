@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -144,5 +145,12 @@ public class DeckTest {
 
         Set<Card> uniqueCards = new HashSet<>(new Deck(1).getDeck());
         assertEquals(52, uniqueCards.size());
+    }
+
+    @Test
+    void testSeededDeckProducesDeterministicShuffleOrder() {
+        Deck d1 = new Deck(2, new Random(42L));
+        Deck d2 = new Deck(2, new Random(42L));
+        assertEquals(d1.getDeck(), d2.getDeck(), "Decks initialized with identical Random seeds must match exactly");
     }
 }

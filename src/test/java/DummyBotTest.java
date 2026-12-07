@@ -634,4 +634,18 @@ public class DummyBotTest {
 
         assertEquals(2, dummy.getHands().size(), "Config maxSplits=2 (<4) must override DummyBot's hardcoded 4-hand cap");
     }
+
+    @Test
+    void testTableMaxCapsDummyBotBets() {
+        GameConfig cappedConfig = new GameConfig(0, 1, 75.0, 2, 1, false, false, false,
+                false, 0, false, false, false, GameConfig.DoubleRule.ANY, GameConfig.BlackjackPayout.THREE_TO_TWO,
+                0, false, GameConfig.BetSpread.DEFAULT, 50, null, null);
+        BlackjackStrategyLoader.initialize(cappedConfig);
+
+        DummyBot dummy = new DummyBot(1, new Random(123L), 0.25);
+        for (int i = 0; i < 40; i++) {
+            int bet = dummy.enterBet(5);
+            assertTrue(bet > 0 && bet <= 50, "DummyBot bet must be capped by --table-max (50), got " + bet);
+        }
+    }
 }

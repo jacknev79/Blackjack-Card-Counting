@@ -41,6 +41,11 @@ public static void main(String[] args) {
     System.out.println("Penetration: " + config.deckPenetrationPct() + "%"
             + " | Burn Cards: " + config.burnCards()
             + " | CSM: " + (config.csm() ? "on (" + Game.CSM_ROUNDS_PER_GAME + " rounds/game)" : "off"));
+    System.out.println("Bet Spread: " + config.betSpread().describe()
+            + " | Table Max: " + (config.tableMax() == 0 ? "uncapped" : config.tableMax())
+            + (config.bankroll() != null ? " | Bankroll: " + config.bankroll() : "")
+            + (config.seed() != null ? " | Seed: " + config.seed() : "")
+            + (config.coverRules().anyEnabled() ? " | Cover: " + config.coverRules().describe() : ""));
     LaunchSimulation.main(config);
 }
 
@@ -64,6 +69,18 @@ static GameConfig parseArgs(String[] args) {
     GameConfig.BlackjackPayout blackjackPayout = GameConfig.BlackjackPayout.THREE_TO_TWO;
     int burnCards = 0;
     boolean csm = false;
+    int minBet = 25;
+    int betPerTc = 100;
+    int maxBet = 0;
+    String rampSpec = null;
+    int tableMax = 0;
+    Double bankroll = null;
+    Long seed = null;
+    boolean noSplitTens = false;
+    boolean noInsurance = false;
+    double maxBetJump = 0.0;
+    boolean noRaiseAfterLoss = false;
+    boolean noDropAfterWin = false;
 
     // 2. Parse arguments
     for (int i = 0; i < args.length; i++) {
@@ -153,6 +170,42 @@ static GameConfig parseArgs(String[] args) {
             case "--csm":
                 csm = true;
                 break;
+            case "--min-bet":
+                minBet = parseRequiredInt(args, ++i, "--min-bet");
+                break;
+            case "--bet-per-tc":
+                betPerTc = parseRequiredInt(args, ++i, "--bet-per-tc");
+                break;
+            case "--max-bet":
+                maxBet = parseRequiredInt(args, ++i, "--max-bet");
+                break;
+            case "--ramp":
+                rampSpec = parseRequiredString(args, ++i, "--ramp");
+                break;
+            case "--table-max":
+                tableMax = parseRequiredInt(args, ++i, "--table-max");
+                break;
+            case "--bankroll":
+                bankroll = parseRequiredDouble(args, ++i, "--bankroll");
+                break;
+            case "--seed":
+                seed = parseRequiredLong(args, ++i, "--seed");
+                break;
+            case "--no-split-tens":
+                noSplitTens = true;
+                break;
+            case "--no-insurance":
+                noInsurance = true;
+                break;
+            case "--max-bet-jump":
+                maxBetJump = parseRequiredDouble(args, ++i, "--max-bet-jump");
+                break;
+            case "--no-raise-after-loss":
+                noRaiseAfterLoss = true;
+                break;
+            case "--no-drop-after-win":
+                noDropAfterWin = true;
+                break;
             default:
                 throw new IllegalArgumentException("Unknown argument: " + args[i]);
         }
@@ -167,6 +220,12 @@ static GameConfig parseArgs(String[] args) {
     if (burnCards < 0 || burnCards >= shoeSize * 52) {
         throw new IllegalArgumentException("Invalid simulation parameters: --burn must be between 0 and shoeSize*52 - 1.");
     }
+    if (tableMax < 0) {
+        throw new IllegalArgumentException("Invalid simulation parameters: --table-max must be >= 0.");
+    }
+    if (bankroll != null && bankroll <= 0.0) {
+        throw new IllegalArgumentException("Invalid simulation parameters: --bankroll must be > 0.");
+    }
 
     if (cutDecksOverride != null) {
         if (cutDecksOverride < 0.0 || cutDecksOverride >= shoeSize) {
@@ -178,6 +237,18 @@ static GameConfig parseArgs(String[] args) {
     if (deckPenetrationPct <= 0.0 || deckPenetrationPct > 100.0) {
         throw new IllegalArgumentException("Invalid simulation parameters: --penetration-pct must be > 0 and <= 100.");
     }
+
+    GameConfig.BetSpread betSpread = (rampSpec != null)
+            ? GameConfig.BetSpread.parseRamp(rampSpec)
+            : GameConfig.BetSpread.linear(minBet, betPerTc, maxBet);
+
+    GameConfig.CoverRules coverRules = new GameConfig.CoverRules(
+            noSplitTens,
+            noInsurance,
+            maxBetJump,
+            noRaiseAfterLoss,
+            noDropAfterWin
+    );
 
     return new GameConfig(
             numPlayers,
@@ -196,7 +267,12 @@ static GameConfig parseArgs(String[] args) {
             doubleRule,
             blackjackPayout,
             burnCards,
-            csm
+            csm,
+            betSpread,
+            tableMax,
+            bankroll,
+            seed,
+            coverRules
     );
 }
 
@@ -215,6 +291,17 @@ private static int parseRequiredInt(String[] args, int index, String flagName) {
         return Integer.parseInt(args[index]);
     } catch (NumberFormatException e) {
         throw new IllegalArgumentException("Invalid integer value for " + flagName + ": " + args[index]);
+    }
+}
+
+private static long parseRequiredLong(String[] args, int index, String flagName) {
+    if (index >= args.length) {
+        throw new IllegalArgumentException("Missing long value after " + flagName);
+    }
+    try {
+        return Long.parseLong(args[index]);
+    } catch (NumberFormatException e) {
+        throw new IllegalArgumentException("Invalid long value for " + flagName + ": " + args[index]);
     }
 }
 
