@@ -15,6 +15,7 @@ public class BlackjackBot extends Player {
     protected final BlackjackStrategyLoader strategy;
     private int lastRoundBet = 0;
     private double lastRoundNet = 0.0;
+    private boolean sittingOut = false;
 
     /**
      * Constructs a counting bot with the given identifier.
@@ -266,6 +267,50 @@ public class BlackjackBot extends Player {
         }
 
         return score;
+    }
+
+    /**
+     * Evaluates Wonging ({@code --wong-in} / {@code --wong-out}) for the upcoming round
+     * and updates whether this counting bot is sitting out.
+     *
+     * @param preDealTrueCount true count prior to dealing the round
+     * @return {@code true} if the bot should sit out this round
+     */
+    public boolean updateWongStatus(int preDealTrueCount) {
+        if (botId < 0) {
+            this.sittingOut = false;
+            return false;
+        }
+        GameConfig cfg = strategy.getConfig();
+        Integer wongIn = cfg.wongInTc();
+        Integer wongOut = cfg.wongOutTc();
+
+        if (this.sittingOut) {
+            if (wongIn != null) {
+                this.sittingOut = preDealTrueCount < wongIn;
+            } else if (wongOut != null) {
+                this.sittingOut = preDealTrueCount <= wongOut;
+            } else {
+                this.sittingOut = false;
+            }
+        } else {
+            if (wongOut != null && preDealTrueCount <= wongOut) {
+                this.sittingOut = true;
+            } else if (wongIn != null && lastRoundBet == 0 && preDealTrueCount < wongIn) {
+                // On shoe entry (before placing first bet), wait until wongIn threshold is met
+                this.sittingOut = true;
+            }
+        }
+        return this.sittingOut;
+    }
+
+    /**
+     * Returns whether this bot is currently sitting out the current round via Wonging.
+     *
+     * @return {@code true} if sitting out
+     */
+    public boolean isSittingOut() {
+        return sittingOut;
     }
 
     /**

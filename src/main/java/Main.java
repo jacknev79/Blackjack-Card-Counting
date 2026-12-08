@@ -13,25 +13,37 @@ can specify min, max, and step i.e. how much bet increases per TrueCount
 should re-add user-player back into new branch. can then have card counting training sim created???
 */
 
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Scanner;
+
 /**
  * Command-line entry point for the Blackjack card-counting simulator.
  * Parses casino rules, shoe/shuffle options, bet spreads, anti-heat cover flags,
- * bankroll, and deterministic seeding, initializes {@link BlackjackStrategyLoader},
- * and delegates execution to {@link LaunchSimulation#main(GameConfig)}.
+ * counting systems, Wonging thresholds, CSV/JSON exports, penetration sweeps,
+ * interactive training mode, bankroll, and deterministic seeding.
  *
  * @param args command-line flags configuring table rules, bots, and simulation size
  */
 public static void main(String[] args) {
-    GameConfig config;
+    CliOptions options;
     try {
-        config = parseArgs(args);
+        options = parseCliOptions(args);
     } catch (IllegalArgumentException e) {
         System.err.println(e.getMessage());
         System.exit(1);
         return;
     }
 
+    GameConfig config = options.config();
     BlackjackStrategyLoader.initialize(config);
+
+    if (options.trainMode()) {
+        new TrainerSession(config, new Scanner(System.in), System.out).run();
+        return;
+    }
 
     System.out.println("Starting Simulation of " + config.numGames() + " Games, with "
             + config.numPlayers() + " players, " + config.numDummy() + " dummy bots, and "
@@ -48,14 +60,45 @@ public static void main(String[] args) {
             + " | Strict Rank Split: " + (config.strictRankSplit() ? "on" : "off"));
     System.out.println("Penetration: " + config.deckPenetrationPct() + "%"
             + " | Burn Cards: " + config.burnCards()
-            + " | CSM: " + (config.csm() ? "on (" + Game.CSM_ROUNDS_PER_GAME + " rounds/game)" : "off"));
+            + " | CSM: " + (config.csm() ? "on (" + Game.CSM_ROUNDS_PER_GAME + " rounds/game)" : "off")
+            + " | Counting: " + config.countingSystem().cliName()
+            + (config.wongInTc() != null ? " | Wong-In: TC >= " + config.wongInTc() : "")
+            + (config.wongOutTc() != null ? " | Wong-Out: TC <= " + config.wongOutTc() : ""));
     System.out.println("Bet Spread: " + config.betSpread().describe()
             + " | Table Max: " + (config.tableMax() == 0 ? "uncapped" : config.tableMax())
             + (config.bankroll() != null ? " | Bankroll: " + config.bankroll() : "")
             + (config.seed() != null ? " | Seed: " + config.seed() : "")
             + (config.coverRules().anyEnabled() ? " | Cover: " + config.coverRules().describe() : ""));
-    LaunchSimulation.main(config);
+
+    List<LaunchSimulation.SimulationResult> results;
+    if (options.sweepPen() != null && !options.sweepPen().isEmpty()) {
+        results = LaunchSimulation.runPenetrationSweep(config, options.sweepPen());
+    } else {
+        results = List.of(LaunchSimulation.runAndReport(config, true));
+    }
+
+    try {
+        if (options.csvPath() != null) {
+            LaunchSimulation.exportCsv(options.csvPath(), results);
+            System.out.println("Exported CSV results to: " + options.csvPath());
+        }
+        if (options.jsonPath() != null) {
+            LaunchSimulation.exportJson(options.jsonPath(), results);
+            System.out.println("Exported JSON results to: " + options.jsonPath());
+        }
+    } catch (IOException e) {
+        System.err.println("Failed to export simulation results: " + e.getMessage());
+        System.exit(1);
+    }
 }
+
+record CliOptions(
+        GameConfig config,
+        Path csvPath,
+        Path jsonPath,
+        List<Double> sweepPen,
+        boolean trainMode
+) {}
 
 /**
  * Parses command-line arguments into an immutable {@link GameConfig}.
@@ -65,6 +108,18 @@ public static void main(String[] args) {
  * @throws IllegalArgumentException if any flag or value is invalid
  */
 static GameConfig parseArgs(String[] args) {
+    return parseCliOptions(args).config();
+}
+
+/**
+ * Parses command-line arguments into {@link CliOptions} (including {@link GameConfig},
+ * export paths, penetration sweep values, and trainer mode).
+ *
+ * @param args CLI flags and values
+ * @return parsed {@link CliOptions}
+ * @throws IllegalArgumentException if any flag or value is invalid
+ */
+static CliOptions parseCliOptions(String[] args) {
     // 1. Set default values
     int numPlayers = 1;
     int numDummy = 4;
@@ -96,6 +151,13 @@ static GameConfig parseArgs(String[] args) {
     double maxBetJump = 0.0;
     boolean noRaiseAfterLoss = false;
     boolean noDropAfterWin = false;
+    CountingSystem countingSystem = CountingSystem.HILO;
+    Integer wongInTc = null;
+    Integer wongOutTc = null;
+    Path csvPath = null;
+    Path jsonPath = null;
+    List<Double> sweepPen = null;
+    boolean trainMode = false;
 
     // 2. Parse arguments
     for (int i = 0; i < args.length; i++) {
@@ -221,6 +283,27 @@ static GameConfig parseArgs(String[] args) {
             case "--no-drop-after-win":
                 noDropAfterWin = true;
                 break;
+            case "--count-system":
+                countingSystem = CountingSystem.fromCli(parseRequiredString(args, ++i, "--count-system"));
+                break;
+            case "--wong-in":
+                wongInTc = parseRequiredInt(args, ++i, "--wong-in");
+                break;
+            case "--wong-out":
+                wongOutTc = parseRequiredInt(args, ++i, "--wong-out");
+                break;
+            case "--csv":
+                csvPath = Path.of(parseRequiredString(args, ++i, "--csv"));
+                break;
+            case "--json":
+                jsonPath = Path.of(parseRequiredString(args, ++i, "--json"));
+                break;
+            case "--sweep-pen":
+                sweepPen = parseSweepPenetration(parseRequiredString(args, ++i, "--sweep-pen"));
+                break;
+            case "--train":
+                trainMode = true;
+                break;
             default:
                 throw new IllegalArgumentException("Unknown argument: " + args[i]);
         }
@@ -240,6 +323,9 @@ static GameConfig parseArgs(String[] args) {
     }
     if (bankroll != null && bankroll <= 0.0) {
         throw new IllegalArgumentException("Invalid simulation parameters: --bankroll must be > 0.");
+    }
+    if (wongInTc != null && wongOutTc != null && wongInTc <= wongOutTc) {
+        throw new IllegalArgumentException("Invalid simulation parameters: --wong-in must be strictly greater than --wong-out.");
     }
 
     if (cutDecksOverride != null) {
@@ -265,7 +351,7 @@ static GameConfig parseArgs(String[] args) {
             noDropAfterWin
     );
 
-    return new GameConfig(
+    GameConfig config = new GameConfig(
             numPlayers,
             numDummy,
             deckPenetrationPct,
@@ -287,8 +373,33 @@ static GameConfig parseArgs(String[] args) {
             tableMax,
             bankroll,
             seed,
-            coverRules
+            coverRules,
+            countingSystem,
+            wongInTc,
+            wongOutTc
     );
+    return new CliOptions(config, csvPath, jsonPath, sweepPen, trainMode);
+}
+
+private static List<Double> parseSweepPenetration(String spec) {
+    if (spec == null || spec.isBlank()) {
+        throw new IllegalArgumentException("--sweep-pen must not be empty");
+    }
+    String[] tokens = spec.split(",");
+    List<Double> values = new ArrayList<>(tokens.length);
+    for (String token : tokens) {
+        double pct;
+        try {
+            pct = Double.parseDouble(token.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid numeric value in --sweep-pen: " + token);
+        }
+        if (Double.isNaN(pct) || Double.isInfinite(pct) || pct <= 0.0 || pct > 100.0) {
+            throw new IllegalArgumentException("--sweep-pen percentages must be > 0 and <= 100: " + token);
+        }
+        values.add(pct);
+    }
+    return values;
 }
 
 private static String parseRequiredString(String[] args, int index, String flagName) {

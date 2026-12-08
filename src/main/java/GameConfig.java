@@ -29,6 +29,9 @@ import java.util.TreeMap;
  * @param bankroll           optional bankroll used to compute theoretical Risk of Ruin
  * @param seed               optional deterministic base RNG seed
  * @param coverRules         anti-heat / casino cover configuration
+ * @param countingSystem     pluggable card-counting system (default {@link CountingSystem#HILO})
+ * @param wongInTc           optional True Count threshold to enter a shoe (null = always enter)
+ * @param wongOutTc          optional True Count threshold at or below which to sit out (null = never wong out)
  */
 public record GameConfig(
         int numPlayers,
@@ -52,7 +55,10 @@ public record GameConfig(
         int tableMax,
         Double bankroll,
         Long seed,
-        CoverRules coverRules
+        CoverRules coverRules,
+        CountingSystem countingSystem,
+        Integer wongInTc,
+        Integer wongOutTc
 ) {
     /**
      * Anti-heat / casino cover rules to disguise advantage play at the expense of EV.
@@ -415,6 +421,9 @@ public record GameConfig(
         if (coverRules == null) {
             coverRules = CoverRules.NONE;
         }
+        if (countingSystem == null) {
+            countingSystem = CountingSystem.HILO;
+        }
     }
 
     /**
@@ -461,7 +470,10 @@ public record GameConfig(
                 0,
                 null,
                 null,
-                CoverRules.NONE
+                CoverRules.NONE,
+                CountingSystem.HILO,
+                null,
+                null
         );
     }
 
@@ -527,7 +539,10 @@ public record GameConfig(
                 0,
                 null,
                 null,
-                CoverRules.NONE
+                CoverRules.NONE,
+                CountingSystem.HILO,
+                null,
+                null
         );
     }
 
@@ -601,7 +616,105 @@ public record GameConfig(
                 tableMax,
                 bankroll,
                 seed,
-                CoverRules.NONE
+                CoverRules.NONE,
+                CountingSystem.HILO,
+                null,
+                null
+        );
+    }
+
+    /**
+     * Convenience constructor without explicit Phase 3 counting system or Wonging thresholds.
+     *
+     * @param numPlayers         number of card-counting bots
+     * @param numDummy           number of dummy bots
+     * @param deckPenetrationPct percentage of shoe dealt before reshuffling
+     * @param shoeSize           number of decks per shoe
+     * @param numGames           number of shoes to simulate
+     * @param earlySurrender     whether Early Surrender is enabled
+     * @param lateSurrender      whether Late Surrender is enabled
+     * @param hitSoft17          whether dealer hits Soft 17
+     * @param doubleAfterSplit   whether Double After Split is enabled
+     * @param maxSplits          maximum split hands ({@code 0} = unlimited)
+     * @param resplitAces        whether resplitting Aces is enabled
+     * @param hitSplitAces       whether hitting split Aces is enabled
+     * @param strictRankSplit    whether pair splitting requires identical rank strings
+     * @param doubleRule         doubling total restrictions
+     * @param blackjackPayout    natural Blackjack payout ratio
+     * @param burnCards          number of unseen burn cards per shoe
+     * @param csm                whether CSM mode is enabled
+     * @param betSpread          counting-bot bet spread
+     * @param tableMax           table maximum wager ({@code 0} = uncapped)
+     * @param bankroll           optional bankroll for theoretical RoR
+     * @param seed               optional deterministic RNG seed
+     * @param coverRules         anti-heat / casino cover rules
+     */
+    public GameConfig(
+            int numPlayers,
+            int numDummy,
+            double deckPenetrationPct,
+            int shoeSize,
+            int numGames,
+            boolean earlySurrender,
+            boolean lateSurrender,
+            boolean hitSoft17,
+            boolean doubleAfterSplit,
+            int maxSplits,
+            boolean resplitAces,
+            boolean hitSplitAces,
+            boolean strictRankSplit,
+            DoubleRule doubleRule,
+            BlackjackPayout blackjackPayout,
+            int burnCards,
+            boolean csm,
+            BetSpread betSpread,
+            int tableMax,
+            Double bankroll,
+            Long seed,
+            CoverRules coverRules
+    ) {
+        this(
+                numPlayers,
+                numDummy,
+                deckPenetrationPct,
+                shoeSize,
+                numGames,
+                earlySurrender,
+                lateSurrender,
+                hitSoft17,
+                doubleAfterSplit,
+                maxSplits,
+                resplitAces,
+                hitSplitAces,
+                strictRankSplit,
+                doubleRule,
+                blackjackPayout,
+                burnCards,
+                csm,
+                betSpread,
+                tableMax,
+                bankroll,
+                seed,
+                coverRules,
+                CountingSystem.HILO,
+                null,
+                null
+        );
+    }
+
+    /**
+     * Returns a copy of this configuration with {@code deckPenetrationPct} replaced.
+     *
+     * @param newPenetrationPct new penetration percentage
+     * @return updated {@link GameConfig}
+     */
+    public GameConfig withDeckPenetrationPct(double newPenetrationPct) {
+        return new GameConfig(
+                numPlayers, numDummy, newPenetrationPct, shoeSize, numGames,
+                earlySurrender, lateSurrender, hitSoft17, doubleAfterSplit, maxSplits,
+                resplitAces, hitSplitAces, strictRankSplit, doubleRule, blackjackPayout,
+                burnCards, csm, betSpread, tableMax, bankroll, seed, coverRules,
+                countingSystem, wongInTc, wongOutTc
         );
     }
 

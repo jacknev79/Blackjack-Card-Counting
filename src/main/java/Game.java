@@ -140,18 +140,18 @@ public class Game implements Runnable {
 
     private void recordRoundStats(int preDealTrueCount, double[] preRoundWinnings) {
         double tableCountingNet = 0.0;
-        boolean hasCountingSeat = false;
+        boolean hasActiveCountingSeat = false;
         for (int i = 0; i < players.size(); i++) {
             BlackjackBot p = players.get(i);
-            if (p.getBotId() >= 0) {
-                hasCountingSeat = true;
+            if (p.getBotId() >= 0 && !p.isSittingOut()) {
+                hasActiveCountingSeat = true;
                 double botNet = p.getWinnings() - preRoundWinnings[i];
                 stats.recordBotRound(preDealTrueCount, p.getBet(), botNet);
                 p.recordRoundOutcome(p.getBet(), botNet);
                 tableCountingNet += botNet;
             }
         }
-        if (hasCountingSeat) {
+        if (hasActiveCountingSeat) {
             stats.recordTableRound(tableCountingNet);
         }
     }
@@ -179,12 +179,14 @@ public class Game implements Runnable {
 
     private void recordHandsAndFinishRound() {
         for (BlackjackBot p : players) {
-            // Count at least 1 hand per seated player even if they surrendered (hands cleared)
-            int handsPlayed = Math.max(1, p.getHands().size());
-            if (p.getBotId() >= 0) {
-                this.totalHands += handsPlayed;
-            } else {
-                this.totalDummyHands += handsPlayed;
+            if (!p.isSittingOut()) {
+                // Count at least 1 hand per active seated player even if they surrendered (hands cleared)
+                int handsPlayed = Math.max(1, p.getHands().size());
+                if (p.getBotId() >= 0) {
+                    this.totalHands += handsPlayed;
+                } else {
+                    this.totalDummyHands += handsPlayed;
+                }
             }
             p.finishRound();
         }

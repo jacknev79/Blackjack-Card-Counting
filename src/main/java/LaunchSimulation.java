@@ -1,3 +1,7 @@
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -12,9 +16,39 @@ import java.util.concurrent.atomic.AtomicInteger;
 /**
  * Multi-threaded simulation coordinator that runs {@link Game} instances across a fixed
  * thread pool, aggregates per-game winnings and {@link SimulationStats}, and prints
- * expected hourly value, Risk of Ruin, N0, SCORE, and True Count bucket breakdowns.
+ * expected hourly value, Risk of Ruin, N0, SCORE, True Count bucket breakdowns,
+ * and optional CSV/JSON exports or penetration sweeps.
  */
 public class LaunchSimulation {
+
+    /**
+     * Immutable summary of a completed simulation run for a single {@link GameConfig}.
+     *
+     * @param config             configuration used for the run
+     * @param avgTableWinnings   average counting-bot table winnings per game
+     * @param lowestWinnings     minimum counting-bot table winnings in any game
+     * @param highestWinnings    maximum counting-bot table winnings in any game
+     * @param expectedHourly     expected table earnings per hour
+     * @param avgDummyWinnings   average dummy-bot table winnings per game
+     * @param dummyHourly        dummy-bot expected earnings per hour
+     * @param totalHours         total simulated counting hours
+     * @param perBotMetrics      risk metrics per counting seat (or {@code null} if no counting rounds)
+     * @param pooledTableMetrics pooled-table risk metrics (or {@code null} if no counting rounds)
+     * @param stats              aggregated per-round and True Count bucket statistics
+     */
+    public record SimulationResult(
+            GameConfig config,
+            double avgTableWinnings,
+            double lowestWinnings,
+            double highestWinnings,
+            double expectedHourly,
+            double avgDummyWinnings,
+            double dummyHourly,
+            double totalHours,
+            SimulationStats.RiskMetrics perBotMetrics,
+            SimulationStats.RiskMetrics pooledTableMetrics,
+            SimulationStats stats
+    ) {}
 
     private LaunchSimulation() {}
 
@@ -32,6 +66,18 @@ public class LaunchSimulation {
      * @param config immutable simulation configuration
      */
     public static void main(GameConfig config) {
+        runAndReport(config, true);
+    }
+
+    /**
+     * Executes {@code config.numGames()} simulated Blackjack shoes in parallel and returns
+     * structured {@link SimulationResult} metrics.
+     *
+     * @param config      immutable simulation configuration
+     * @param printDetail whether to print detailed summary, risk sections, and TC breakdown
+     * @return structured {@link SimulationResult}
+     */
+    public static SimulationResult runAndReport(GameConfig config, boolean printDetail) {
 
         int NUM_PLAYERS = config.numPlayers();
         int NUM_GAMES = config.numGames();
@@ -132,25 +178,141 @@ public class LaunchSimulation {
 
         double avgWinnings = NUM_GAMES > 0 ? sumWinnings / NUM_GAMES : 0;
         double expectedHourlyValue = sumHours > 0 ? sumWinnings / sumHours : 0;
+        double avgDummyWinnings = NUM_GAMES > 0 ? sumDummyWinnings / NUM_GAMES : 0;
+        double dummyHourlyValue = sumHours > 0 ? sumDummyWinnings / sumHours : 0;
 
-        System.out.println("Average table winnings per game: " + avgWinnings);
-        System.out.println("Lowest table winnings in a game: " + lowest);
-        System.out.println("Highest table winnings in a game: " + highest);
-        System.out.println("Your Expected Earnings per hour is: " + expectedHourlyValue);
-
-        if (NUM_DUMMY > 0) {
-            double avgDummyWinnings = NUM_GAMES > 0 ? sumDummyWinnings / NUM_GAMES : 0;
-            double dummyHourlyValue = sumHours > 0 ? sumDummyWinnings / sumHours : 0;
-            System.out.println("Average dummy bot table winnings per game: " + avgDummyWinnings);
-            System.out.println("Dummy bots Expected Earnings per hour is: " + dummyHourlyValue);
-        }
-
+        SimulationStats.RiskMetrics perBot = null;
+        SimulationStats.RiskMetrics pooled = null;
         if (NUM_PLAYERS > 0 && totalStats.getTableRounds() > 0 && sumHours > 0) {
             double roundsPerHour = totalStats.getTableRounds() / sumHours;
-            printRiskSection("Per Counting Bot Risk Metrics", totalStats.perBotMetrics(roundsPerHour), config.bankroll());
-            printRiskSection("Pooled Table Risk Metrics (" + NUM_PLAYERS + " counting seats)", totalStats.pooledTableMetrics(roundsPerHour), config.bankroll());
-            printTrueCountBreakdown(totalStats);
+            perBot = totalStats.perBotMetrics(roundsPerHour);
+            pooled = totalStats.pooledTableMetrics(roundsPerHour);
         }
+
+        if (printDetail) {
+            System.out.println("Average table winnings per game: " + avgWinnings);
+            System.out.println("Lowest table winnings in a game: " + lowest);
+            System.out.println("Highest table winnings in a game: " + highest);
+            System.out.println("Your Expected Earnings per hour is: " + expectedHourlyValue);
+
+            if (NUM_DUMMY > 0) {
+                System.out.println("Average dummy bot table winnings per game: " + avgDummyWinnings);
+                System.out.println("Dummy bots Expected Earnings per hour is: " + dummyHourlyValue);
+            }
+
+            if (perBot != null && pooled != null) {
+                printRiskSection("Per Counting Bot Risk Metrics", perBot, config.bankroll());
+                printRiskSection("Pooled Table Risk Metrics (" + NUM_PLAYERS + " counting seats)", pooled, config.bankroll());
+                printTrueCountBreakdown(totalStats);
+            }
+        }
+
+        return new SimulationResult(
+                config, avgWinnings, lowest, highest, expectedHourlyValue,
+                avgDummyWinnings, dummyHourlyValue, sumHours, perBot, pooled, totalStats
+        );
+    }
+
+    /**
+     * Runs a penetration parameter sweep across {@code sweepPcts}, prints a comparison table,
+     * and returns the list of {@link SimulationResult}s.
+     *
+     * @param baseConfig base configuration to vary penetration over
+     * @param sweepPcts  penetration percentages to evaluate
+     * @return list of {@link SimulationResult}s in sweep order
+     */
+    public static List<SimulationResult> runPenetrationSweep(GameConfig baseConfig, List<Double> sweepPcts) {
+        List<SimulationResult> results = new ArrayList<>(sweepPcts.size());
+        System.out.println();
+        System.out.println("=== Penetration Parameter Sweep ===");
+        System.out.println(" Pen % | Avg Winnings |  EV / Hr | Bot EV/Hr | Bot SD/Hr |   Bot N0 | Bot SCORE");
+        System.out.println("-------+--------------+----------+-----------+-----------+----------+----------");
+        for (double pct : sweepPcts) {
+            GameConfig cfg = baseConfig.withDeckPenetrationPct(pct);
+            BlackjackStrategyLoader.initialize(cfg);
+            SimulationResult res = runAndReport(cfg, false);
+            results.add(res);
+            double botEvHr = res.perBotMetrics() != null ? res.perBotMetrics().evPerHour() : 0.0;
+            double botSdHr = res.perBotMetrics() != null ? res.perBotMetrics().sdPerHour() : 0.0;
+            double botN0 = res.perBotMetrics() != null ? res.perBotMetrics().n0() : Double.POSITIVE_INFINITY;
+            double botScore = res.perBotMetrics() != null ? res.perBotMetrics().score() : 0.0;
+            String n0Str = Double.isFinite(botN0) ? String.format(Locale.US, "%8.0f", botN0) : "     N/A";
+            System.out.printf(Locale.US, "%5.1f%% | %12.2f | %8.2f | %9.2f | %9.2f | %s | %9.2f%n",
+                    pct, res.avgTableWinnings(), res.expectedHourly(), botEvHr, botSdHr, n0Str, botScore);
+        }
+        return results;
+    }
+
+    /**
+     * Exports simulation results (single run or parameter sweep) to a CSV file.
+     *
+     * @param path    destination CSV file path
+     * @param results list of simulation results to write
+     * @throws IOException if writing the file fails
+     */
+    public static void exportCsv(Path path, List<SimulationResult> results) throws IOException {
+        if (path.getParent() != null) {
+            Files.createDirectories(path.getParent());
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("penetration_pct,shoe_size,num_games,num_players,num_dummy,counting_system,avg_table_winnings,expected_hourly,avg_dummy_winnings,dummy_hourly,bot_ev_hr,bot_sd_hr,bot_n0,bot_score,pooled_ev_hr,pooled_sd_hr,pooled_n0,pooled_score\n");
+        for (SimulationResult r : results) {
+            GameConfig c = r.config();
+            SimulationStats.RiskMetrics b = r.perBotMetrics();
+            SimulationStats.RiskMetrics p = r.pooledTableMetrics();
+            sb.append(String.format(Locale.US,
+                    "%.2f,%d,%d,%d,%d,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f%n",
+                    c.deckPenetrationPct(), c.shoeSize(), c.numGames(), c.numPlayers(), c.numDummy(),
+                    c.countingSystem().cliName(),
+                    r.avgTableWinnings(), r.expectedHourly(), r.avgDummyWinnings(), r.dummyHourly(),
+                    b != null ? b.evPerHour() : 0.0,
+                    b != null ? b.sdPerHour() : 0.0,
+                    b != null && Double.isFinite(b.n0()) ? b.n0() : 0.0,
+                    b != null ? b.score() : 0.0,
+                    p != null ? p.evPerHour() : 0.0,
+                    p != null ? p.sdPerHour() : 0.0,
+                    p != null && Double.isFinite(p.n0()) ? p.n0() : 0.0,
+                    p != null ? p.score() : 0.0));
+        }
+        Files.writeString(path, sb.toString(), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Exports simulation results (single run or parameter sweep) to a JSON file.
+     *
+     * @param path    destination JSON file path
+     * @param results list of simulation results to write
+     * @throws IOException if writing the file fails
+     */
+    public static void exportJson(Path path, List<SimulationResult> results) throws IOException {
+        if (path.getParent() != null) {
+            Files.createDirectories(path.getParent());
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\n  \"results\": [\n");
+        for (int i = 0; i < results.size(); i++) {
+            SimulationResult r = results.get(i);
+            GameConfig c = r.config();
+            SimulationStats.RiskMetrics b = r.perBotMetrics();
+            SimulationStats.RiskMetrics p = r.pooledTableMetrics();
+            sb.append("    {\n");
+            sb.append(String.format(Locale.US, "      \"penetrationPct\": %.2f,\n", c.deckPenetrationPct()));
+            sb.append(String.format(Locale.US, "      \"shoeSize\": %d,\n", c.shoeSize()));
+            sb.append(String.format(Locale.US, "      \"numGames\": %d,\n", c.numGames()));
+            sb.append(String.format(Locale.US, "      \"countingSystem\": \"%s\",\n", c.countingSystem().cliName()));
+            sb.append(String.format(Locale.US, "      \"avgTableWinnings\": %.4f,\n", r.avgTableWinnings()));
+            sb.append(String.format(Locale.US, "      \"expectedHourly\": %.4f,\n", r.expectedHourly()));
+            sb.append(String.format(Locale.US, "      \"avgDummyWinnings\": %.4f,\n", r.avgDummyWinnings()));
+            sb.append(String.format(Locale.US, "      \"dummyHourly\": %.4f,\n", r.dummyHourly()));
+            sb.append(String.format(Locale.US, "      \"botEvPerHour\": %.4f,\n", b != null ? b.evPerHour() : 0.0));
+            sb.append(String.format(Locale.US, "      \"botSdPerHour\": %.4f,\n", b != null ? b.sdPerHour() : 0.0));
+            sb.append(String.format(Locale.US, "      \"botScore\": %.4f,\n", b != null ? b.score() : 0.0));
+            sb.append(String.format(Locale.US, "      \"pooledEvPerHour\": %.4f,\n", p != null ? p.evPerHour() : 0.0));
+            sb.append(String.format(Locale.US, "      \"pooledScore\": %.4f\n", p != null ? p.score() : 0.0));
+            sb.append("    }").append(i + 1 < results.size() ? "," : "").append("\n");
+        }
+        sb.append("  ]\n}\n");
+        Files.writeString(path, sb.toString(), StandardCharsets.UTF_8);
     }
 
     private static void printRiskSection(String title, SimulationStats.RiskMetrics metrics, Double bankroll) {

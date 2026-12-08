@@ -43,7 +43,7 @@ public class Dealer {
         this.config = config;
         this.shuffleRandom = shuffleRandom;
         this.shoeSize = config.shoeSize();
-        this.runningCount = 0;
+        this.runningCount = config.countingSystem().initialRunningCount(this.shoeSize);
         this.trueCount = 0;
         this.h17 = config.hitSoft17();
         this.holeCardCounted = true;
@@ -65,13 +65,13 @@ public class Dealer {
     }
 
     /**
-     * Reshuffles a fresh shoe, burns configured cards, and resets the Hi-Lo count to {@code 0}
-     * for Continuous Shuffling Machine ({@code --csm}) mode.
+     * Reshuffles a fresh shoe, burns configured cards, and resets the count to the
+     * {@link CountingSystem}'s initial running count for Continuous Shuffling Machine ({@code --csm}) mode.
      */
     public void resetShoeForCsm() {
         this.deck = new Deck(this.shoeSize, this.shuffleRandom);
         burnCards(this.config.burnCards());
-        this.runningCount = 0;
+        this.runningCount = config.countingSystem().initialRunningCount(this.shoeSize);
         this.trueCount = 0;
         this.holeCardCounted = true;
     }
@@ -86,11 +86,15 @@ public class Dealer {
     }
 
     void deal() {
-        // 0. All players place their bets BEFORE any cards in this round are dealt or counted
+        // 0. All active players place their bets BEFORE any cards in this round are dealt or counted
         int preDealTrueCount = getTrueCount();
         for (BlackjackBot player : this.players) {
-            int bet = config.applyTableMax(player.enterBet(preDealTrueCount));
-            player.setBet(bet);
+            if (player.updateWongStatus(preDealTrueCount)) {
+                player.setBet(0);
+            } else {
+                int bet = config.applyTableMax(player.enterBet(preDealTrueCount));
+                player.setBet(bet);
+            }
         }
 
         Card dcard = this.deck.takeCard();
@@ -105,6 +109,9 @@ public class Dealer {
         this.holeCardCounted = false;
 
         for (BlackjackBot player : this.players) {
+            if (player.isSittingOut()) {
+                continue;
+            }
             Card card = this.deck.takeCard();
             Card hole = this.deck.takeCard();
             if (card == null || hole == null) {
@@ -212,23 +219,17 @@ public class Dealer {
     }
 
     private int cardCount(Card c) {
-        if (c == null) return 0;
-        if (c.getRank() == 1 || c.getRank() == 10) return -1;
-        if (c.getRank() < 7) return 1;
-        return 0;
+        return config.countingSystem().tag(c);
     }
 
     /**
-     * Computes the floored Hi-Lo true count using floating-point decks remaining
-     * (clamped to a minimum divisor of {@code 0.25} decks).
+     * Computes the floored true count (or running count for unbalanced systems like {@link CountingSystem#KO})
+     * using {@link GameConfig#countingSystem()}.
      *
-     * @return floored true count
+     * @return effective true count
      */
     public int getTrueCount() {
-        int cardsRemaining = this.deck.getDeck().size();
-        if (cardsRemaining == 0) return runningCount;
-        double decksRemaining = Math.max(0.25, cardsRemaining / 52.0);
-        return (int) Math.floor(runningCount / decksRemaining);
+        return config.countingSystem().trueCount(runningCount, this.deck.getDeck().size());
     }
 
     /**

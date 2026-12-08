@@ -319,6 +319,49 @@ public class MainTest {
     }
 
     @Test
+    void testPhase3CountingSystemWongingSweepExportAndTrainCliFlags(@org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        Path csv = tempDir.resolve("sim.csv");
+        Path json = tempDir.resolve("sim.json");
+
+        Main.CliOptions opts = Main.parseCliOptions(new String[]{
+                "-p", "1", "-d", "1", "-s", "2", "-g", "2",
+                "--count-system", "halves",
+                "--wong-in", "2", "--wong-out", "-1",
+                "--sweep-pen", "60,75",
+                "--csv", csv.toString(),
+                "--json", json.toString(),
+                "--seed", "55",
+                "--train"
+        });
+        assertEquals(CountingSystem.HALVES, opts.config().countingSystem());
+        assertEquals(2, opts.config().wongInTc());
+        assertEquals(-1, opts.config().wongOutTc());
+        assertEquals(List.of(60.0, 75.0), opts.sweepPen());
+        assertEquals(csv, opts.csvPath());
+        assertEquals(json, opts.jsonPath());
+        assertTrue(opts.trainMode());
+
+        // End-to-end Main.main with sweep + CSV/JSON export
+        String output = runMainInProcess(
+                "-p", "1", "-d", "1", "-s", "2", "-g", "2",
+                "--count-system", "ko", "--wong-in", "1", "--wong-out", "-2",
+                "--sweep-pen", "60,75", "--csv", csv.toString(), "--json", json.toString(), "--seed", "11"
+        );
+        assertTrue(output.contains("=== Penetration Parameter Sweep ==="));
+        assertTrue(output.contains("Exported CSV results to:"));
+        assertTrue(output.contains("Exported JSON results to:"));
+        assertTrue(java.nio.file.Files.exists(csv));
+        assertTrue(java.nio.file.Files.exists(json));
+
+        // Validation errors
+        assertThrows(IllegalArgumentException.class, () -> Main.parseCliOptions(new String[]{"--count-system", "bogus"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseCliOptions(new String[]{"--wong-in", "1", "--wong-out", "2"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseCliOptions(new String[]{"--sweep-pen", ""}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseCliOptions(new String[]{"--sweep-pen", "120"}));
+        assertThrows(IllegalArgumentException.class, () -> Main.parseCliOptions(new String[]{"--sweep-pen", "abc"}));
+    }
+
+    @Test
     void testUnknownFlagExitsWithCodeOneInChildJvm() throws Exception {
         ProcessResult result = runMainInChildJvm("--bad");
 

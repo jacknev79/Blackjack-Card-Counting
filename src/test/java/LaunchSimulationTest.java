@@ -111,7 +111,9 @@ public class LaunchSimulationTest {
     void testLosingGamesAccuratelyReportNegativeHighestLowestAndNegativeHourlyValue() {
         // 4-deck shoe with high penetration (~45+ rounds per shoe) and forced surrender/hit-to-bust
         // guarantees every single game finishes with strictly negative winnings.
-        GameConfig losingConfig = new GameConfig(1, 0, 95.0, 4, 4, true, false, false);
+        GameConfig losingConfig = new GameConfig(1, 0, 95.0, 4, 4, true, false, false,
+                false, 0, false, false, false, GameConfig.DoubleRule.ANY, GameConfig.BlackjackPayout.THREE_TO_TWO,
+                0, false, GameConfig.BetSpread.DEFAULT, 0, null, 42L);
         BlackjackStrategyLoader.initialize(losingConfig);
 
         BlackjackStrategyLoader loader = BlackjackStrategyLoader.getInstance();
