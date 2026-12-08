@@ -126,7 +126,7 @@ static CliOptions parseCliOptions(String[] args) {
     double deckPenetrationPct = 75.0;
     Double cutDecksOverride = null;
     int shoeSize = 6;
-    int numGames = 1000000;
+    int numGames = 10000000;
     boolean earlySurrender = false;
     boolean lateSurrender = false;
     boolean hitSoft17 = false;

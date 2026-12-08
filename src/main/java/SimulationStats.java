@@ -16,12 +16,14 @@ public class SimulationStats {
 
     private long botRounds;
     private double botSumNet;
-    private double botSumNetSq;
+    private double botMean;
+    private double botM2;
     private double botSumWagered;
 
     private long tableRounds;
     private double tableSumNet;
-    private double tableSumNetSq;
+    private double tableMean;
+    private double tableM2;
 
     private final long[] tcBucketRounds = new long[NUM_TC_BUCKETS];
     private final double[] tcBucketSumBet = new double[NUM_TC_BUCKETS];
@@ -64,7 +66,10 @@ public class SimulationStats {
     public void recordBotRound(int preDealTrueCount, int initialBet, double netWinnings) {
         this.botRounds++;
         this.botSumNet += netWinnings;
-        this.botSumNetSq += netWinnings * netWinnings;
+        double delta = netWinnings - this.botMean;
+        this.botMean += delta / this.botRounds;
+        double delta2 = netWinnings - this.botMean;
+        this.botM2 += delta * delta2;
         this.botSumWagered += initialBet;
 
         int bucket = tcBucketIndex(preDealTrueCount);
@@ -81,24 +86,52 @@ public class SimulationStats {
     public void recordTableRound(double tableNetWinnings) {
         this.tableRounds++;
         this.tableSumNet += tableNetWinnings;
-        this.tableSumNetSq += tableNetWinnings * tableNetWinnings;
+        double delta = tableNetWinnings - this.tableMean;
+        this.tableMean += delta / this.tableRounds;
+        double delta2 = tableNetWinnings - this.tableMean;
+        this.tableM2 += delta * delta2;
     }
 
     /**
-     * Merges another {@link SimulationStats} instance into this accumulator.
+     * Merges another {@link SimulationStats} instance into this accumulator using
+     * Chan's parallel variance combination formula for numerical stability.
      *
      * @param other another stats accumulator (ignored if {@code null})
      */
     public void merge(SimulationStats other) {
         if (other == null) return;
-        this.botRounds += other.botRounds;
-        this.botSumNet += other.botSumNet;
-        this.botSumNetSq += other.botSumNetSq;
-        this.botSumWagered += other.botSumWagered;
+        if (other.botRounds > 0) {
+            long nA = this.botRounds;
+            long nB = other.botRounds;
+            long nTotal = nA + nB;
+            if (nA == 0) {
+                this.botMean = other.botMean;
+                this.botM2 = other.botM2;
+            } else {
+                double delta = other.botMean - this.botMean;
+                this.botMean += delta * ((double) nB / nTotal);
+                this.botM2 += other.botM2 + delta * delta * ((double) nA * ((double) nB / nTotal));
+            }
+            this.botRounds = nTotal;
+            this.botSumNet += other.botSumNet;
+            this.botSumWagered += other.botSumWagered;
+        }
 
-        this.tableRounds += other.tableRounds;
-        this.tableSumNet += other.tableSumNet;
-        this.tableSumNetSq += other.tableSumNetSq;
+        if (other.tableRounds > 0) {
+            long nA = this.tableRounds;
+            long nB = other.tableRounds;
+            long nTotal = nA + nB;
+            if (nA == 0) {
+                this.tableMean = other.tableMean;
+                this.tableM2 = other.tableM2;
+            } else {
+                double delta = other.tableMean - this.tableMean;
+                this.tableMean += delta * ((double) nB / nTotal);
+                this.tableM2 += other.tableM2 + delta * delta * ((double) nA * ((double) nB / nTotal));
+            }
+            this.tableRounds = nTotal;
+            this.tableSumNet += other.tableSumNet;
+        }
 
         for (int i = 0; i < NUM_TC_BUCKETS; i++) {
             this.tcBucketRounds[i] += other.tcBucketRounds[i];
@@ -148,6 +181,27 @@ public class SimulationStats {
             }
             double mean = sumNet / rounds;
             double variance = Math.max(0.0, (sumNetSq / rounds) - (mean * mean));
+            return buildMetrics(rounds, mean, variance, roundsPerHour);
+        }
+
+        /**
+         * Computes {@link RiskMetrics} from Welford/Chan accumulated mean and sum-of-squared-deviations ({@code M2}).
+         *
+         * @param rounds        number of rounds
+         * @param mean          accumulated mean per round
+         * @param m2            accumulated sum of squared deviations from the mean
+         * @param roundsPerHour simulated rounds played per hour
+         * @return computed {@link RiskMetrics}
+         */
+        public static RiskMetrics computeFromM2(long rounds, double mean, double m2, double roundsPerHour) {
+            if (rounds <= 0) {
+                return new RiskMetrics(0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, Double.POSITIVE_INFINITY, 0.0, 0.0);
+            }
+            double variance = Math.max(0.0, m2 / rounds);
+            return buildMetrics(rounds, mean, variance, roundsPerHour);
+        }
+
+        private static RiskMetrics buildMetrics(long rounds, double mean, double variance, double roundsPerHour) {
             double sd = Math.sqrt(variance);
             double evHr = mean * roundsPerHour;
             double sdHr = sd * Math.sqrt(Math.max(0.0, roundsPerHour));
@@ -201,7 +255,7 @@ public class SimulationStats {
      * @return per-bot {@link RiskMetrics}
      */
     public RiskMetrics perBotMetrics(double roundsPerHour) {
-        return RiskMetrics.compute(botRounds, botSumNet, botSumNetSq, roundsPerHour);
+        return RiskMetrics.computeFromM2(botRounds, botMean, botM2, roundsPerHour);
     }
 
     /**
@@ -211,7 +265,7 @@ public class SimulationStats {
      * @return pooled-table {@link RiskMetrics}
      */
     public RiskMetrics pooledTableMetrics(double roundsPerHour) {
-        return RiskMetrics.compute(tableRounds, tableSumNet, tableSumNetSq, roundsPerHour);
+        return RiskMetrics.computeFromM2(tableRounds, tableMean, tableM2, roundsPerHour);
     }
 
     /**

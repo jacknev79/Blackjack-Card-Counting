@@ -1,6 +1,5 @@
-import java.util.ArrayList;
-import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.random.RandomGenerator;
 
 /**
  * Non-counting Blackjack bot that simulates casual players at the table.
@@ -13,7 +12,7 @@ public class DummyBot extends BlackjackBot {
     private static final int MAX_SPLIT_HANDS = 4;
     private static final int[] BET_OPTIONS = {25, 25, 50, 50, 75, 100, 150};
 
-    private final Random random;
+    private final RandomGenerator random;
     private final double randomPlayProbability;
 
     /**
@@ -50,7 +49,7 @@ public class DummyBot extends BlackjackBot {
      * @param randomPlayProbability probability in {@code [0.0, 1.0]} of deviating randomly from basic strategy
      * @throws IllegalArgumentException if {@code randomPlayProbability} is outside {@code [0.0, 1.0]}
      */
-    public DummyBot(int id, Random random, double randomPlayProbability) {
+    public DummyBot(int id, RandomGenerator random, double randomPlayProbability) {
         // Ensure botId is always negative so Game.printFinalStats() excludes dummy bots
         super(id < 0 ? id : (id == 0 ? -1 : -id));
         if (randomPlayProbability < 0.0 || randomPlayProbability > 1.0) {
@@ -61,7 +60,7 @@ public class DummyBot extends BlackjackBot {
         this.name = "DummyBot" + getBotId();
     }
 
-    private Random rng() {
+    private RandomGenerator rng() {
         return random != null ? random : ThreadLocalRandom.current();
     }
 
@@ -71,7 +70,7 @@ public class DummyBot extends BlackjackBot {
 
     @Override
     public void play(Dealer dealer) {
-        String upcardKey = String.valueOf(dealer.upCard());
+        int upcard = dealer.upCard();
         GameConfig config = dealer.getConfig();
 
         for (int i = 0; i < hands.size(); i++) {
@@ -88,92 +87,80 @@ public class DummyBot extends BlackjackBot {
                 }
 
                 if (shouldPlayRandomly()) {
-                    String randomMove = chooseRandomMove(hand, dealer);
-                    if ("split".equals(randomMove)) {
+                    byte randomAction = chooseRandomMove(hand, dealer);
+                    if (randomAction == BlackjackStrategyLoader.ACTION_SPLIT) {
                         split(hand, dealer.takeCard(), dealer.takeCard());
                         hand = hands.get(i);
                         continue;
                     }
-                    if (!executeMove(hand, dealer, randomMove)) {
+                    if (!executeMove(hand, dealer, randomAction)) {
                         break;
                     }
                     continue;
                 }
 
                 // Basic strategy ONLY — never consults strategy.getDeviationStrategies()
-                if (canSplit(hand, dealer)) {
-                    String pairKey = String.valueOf(hand.getCard().getRank());
-                    if (strategy.getSplitStrategy().get(upcardKey) != null) {
-                        String decision = strategy.getSplitStrategy().get(upcardKey).get(pairKey);
-                        if ("split".equalsIgnoreCase(decision)) {
-                            split(hand, dealer.takeCard(), dealer.takeCard());
-                            hand = hands.get(i);
-                            continue;
-                        }
-                    }
+                if (canSplit(hand, dealer) && strategy.shouldSplitFast(upcard, hand.getCard().getRank())) {
+                    split(hand, dealer.takeCard(), dealer.takeCard());
+                    hand = hands.get(i);
+                    continue;
                 }
 
-                String move = lookupBasicStrategyMove(hand, upcardKey);
-                if (!executeMove(hand, dealer, move)) {
+                byte action = lookupBasicStrategyMove(hand, upcard);
+                if (!executeMove(hand, dealer, action)) {
                     break;
                 }
             }
         }
     }
 
-    private String chooseRandomMove(Hand hand, Dealer dealer) {
-        ArrayList<String> legalMoves = new ArrayList<>(4);
-        legalMoves.add("H");
-        legalMoves.add("S");
-        if (canDoubleHand(hand, dealer.getConfig())) {
-            legalMoves.add("D");
-        }
-        if (canSplit(hand, dealer)) {
-            legalMoves.add("split");
-        }
-        return legalMoves.get(rng().nextInt(legalMoves.size()));
+    private byte chooseRandomMove(Hand hand, Dealer dealer) {
+        boolean canDouble = canDoubleHand(hand, dealer.getConfig());
+        boolean canSplitNow = canSplit(hand, dealer);
+        int count = 2 + (canDouble ? 1 : 0) + (canSplitNow ? 1 : 0);
+        int choice = rng().nextInt(count);
+        if (choice == 0) return BlackjackStrategyLoader.ACTION_HIT;
+        if (choice == 1) return BlackjackStrategyLoader.ACTION_STAND;
+        if (choice == 2) return canDouble ? BlackjackStrategyLoader.ACTION_DOUBLE : BlackjackStrategyLoader.ACTION_SPLIT;
+        return BlackjackStrategyLoader.ACTION_SPLIT;
     }
 
-    private String lookupBasicStrategyMove(Hand hand, String upcardKey) {
-        String move = null;
-        int scoreWithoutFirstAce = getScoresExceptFirstAce(hand);
+    private byte lookupBasicStrategyMove(Hand hand, int upcard) {
+        byte action = BlackjackStrategyLoader.ACTION_NONE;
 
         if (isSoft(hand)) {
+            int scoreWithoutFirstAce = getScoresExceptFirstAce(hand);
             if (scoreWithoutFirstAce == 1) {
-                move = "H";
-            } else if (scoreWithoutFirstAce >= 2 && scoreWithoutFirstAce <= 9
-                    && strategy.getSoftStrategy().get(upcardKey) != null) {
-                move = strategy.getSoftStrategy().get(upcardKey).get(String.valueOf(scoreWithoutFirstAce));
+                action = BlackjackStrategyLoader.ACTION_HIT;
+            } else if (scoreWithoutFirstAce >= 2 && scoreWithoutFirstAce <= 9) {
+                action = strategy.lookupSoftFast(upcard, scoreWithoutFirstAce);
             }
         } else {
-            String scoreKey = String.valueOf(hand.getScore());
-            if (strategy.getHardStrategy().get(upcardKey) != null) {
-                move = strategy.getHardStrategy().get(upcardKey).get(scoreKey);
-            }
+            action = strategy.lookupHardFast(upcard, hand.getScore());
         }
 
-        if (move == null) {
-            move = (hand.getScore() >= 17) ? "S" : "H";
+        if (action == BlackjackStrategyLoader.ACTION_NONE) {
+            action = (hand.getScore() >= 17) ? BlackjackStrategyLoader.ACTION_STAND : BlackjackStrategyLoader.ACTION_HIT;
         }
-        return move;
+        return action;
     }
 
     /**
-     * Executes Hit ("H"), Stand ("S"), or Double ("D").
+     * Executes Hit, Stand, or Double.
      *
      * @return true if the hand should continue taking actions, false if the turn for this hand ends.
      */
-    private boolean executeMove(Hand hand, Dealer dealer, String move) {
-        if ("S".equals(move)) {
+    private boolean executeMove(Hand hand, Dealer dealer, byte action) {
+        if (action == BlackjackStrategyLoader.ACTION_STAND) {
             return false;
-        } else if ("H".equals(move)) {
+        } else if (action == BlackjackStrategyLoader.ACTION_HIT) {
             Card card = dealer.takeCard();
             if (card == null) {
                 return false;
             }
             hand.hit(card);
             return true;
-        } else if ("D".equals(move)) {
+        } else if (action == BlackjackStrategyLoader.ACTION_DOUBLE) {
             if (canDoubleHand(hand, dealer.getConfig())) {
                 Card card = dealer.takeCard();
                 if (card == null) {

@@ -1,13 +1,14 @@
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.random.RandomGenerator;
 
 /**
  * Represents a multi-deck Blackjack shoe containing {@code shoeSize * 52} shuffled {@link Card}s.
+ * Populates shoes from the immutable 52-card flyweight pool in {@link Card#STANDARD_DECK}
+ * to avoid per-shoe card allocation overhead.
  */
 public class Deck {
-    ArrayList<Card> deck = new ArrayList<>();
+    ArrayList<Card> deck;
 
     /**
      * Returns the string representation of all remaining cards in the shoe.
@@ -24,55 +25,71 @@ public class Deck {
      *
      * @return the drawn {@link Card}, or {@code null} if the shoe is empty
      */
-    public Card takeCard(){
-        if (deck.isEmpty()) return null;
-        return deck.removeLast();
+    public Card takeCard() {
+        int size = deck.size();
+        if (size == 0) return null;
+        return deck.remove(size - 1);
     }
 
-    private void shuffle(){
+    private void shuffle() {
         shuffle(null);
     }
 
-    private void shuffle(Random random){
-        Collections.shuffle(deck, random != null ? random : ThreadLocalRandom.current());
+    private void shuffle(RandomGenerator random) {
+        RandomGenerator rng = (random != null) ? random : ThreadLocalRandom.current();
+        for (int i = deck.size() - 1; i > 0; i--) {
+            int j = rng.nextInt(i + 1);
+            Card tmp = deck.get(i);
+            deck.set(i, deck.get(j));
+            deck.set(j, tmp);
+        }
     }
 
     /**
      * Constructs and shuffles a shoe using {@link ThreadLocalRandom}.
      *
-     * @param shoeSize number of standard 52-card decks in the shoe
+     * @param shoeSize number of standard 52-card decks in the shoe ({@code >= 0})
      */
     public Deck(int shoeSize) {
         this(shoeSize, null);
     }
 
     /**
-     * Constructs and shuffles a shoe using the supplied {@link Random} instance for deterministic runs.
+     * Constructs and shuffles a shoe using the supplied {@link RandomGenerator} instance for deterministic runs.
      *
-     * @param shoeSize number of standard 52-card decks in the shoe
+     * @param shoeSize number of standard 52-card decks in the shoe ({@code >= 0})
      * @param random   optional RNG for shuffling; falls back to {@link ThreadLocalRandom#current()} if {@code null}
+     * @throws IllegalArgumentException if {@code shoeSize < 0}
      */
-    public Deck(int shoeSize, Random random) {
-        for (int i = 0; i != shoeSize; i++){
-            for (int j = 0; j != 4; j++){
-                char suit = switch (j) {
-                    case 0 -> 'C';
-                    case 1 -> 'D';
-                    case 2 -> 'S';
-                    case 3 -> 'H';
-                    default -> 0;
-                };
-                for (int n = 1; n < 14; n++){
-                    String rank;
-                    if (n == 11) rank = "J";
-                    else if (n == 12) rank = "Q";
-                    else if (n == 13) rank = "K";
-                    else if (n == 1) rank = "A";
-                    else {
-                        rank = String.valueOf(n);
-                    }
-                    deck.add(new Card(suit, rank));
-                }
+    public Deck(int shoeSize, RandomGenerator random) {
+        if (shoeSize < 0) {
+            throw new IllegalArgumentException("shoeSize must be >= 0");
+        }
+        this.deck = new ArrayList<>(shoeSize * 52);
+        populateAndShuffle(shoeSize, random);
+    }
+
+    /**
+     * Clears and refills this shoe in-place from the flyweight card pool and reshuffles,
+     * avoiding object allocation in CSM or repeated-shoe loops.
+     *
+     * @param shoeSize number of standard 52-card decks in the shoe ({@code >= 0})
+     * @param random   optional RNG for shuffling
+     */
+    public void reset(int shoeSize, RandomGenerator random) {
+        if (shoeSize < 0) {
+            throw new IllegalArgumentException("shoeSize must be >= 0");
+        }
+        this.deck.clear();
+        this.deck.ensureCapacity(shoeSize * 52);
+        populateAndShuffle(shoeSize, random);
+    }
+
+    private void populateAndShuffle(int shoeSize, RandomGenerator random) {
+        Card[] standard = Card.STANDARD_DECK;
+        for (int i = 0; i < shoeSize; i++) {
+            for (int c = 0; c < 52; c++) {
+                deck.add(standard[c]);
             }
         }
         shuffle(random);

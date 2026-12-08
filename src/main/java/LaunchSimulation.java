@@ -5,13 +5,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Random;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.random.RandomGenerator;
+import java.util.random.RandomGeneratorFactory;
 
 /**
  * Multi-threaded simulation coordinator that runs {@link Game} instances across a fixed
@@ -50,6 +50,18 @@ public class LaunchSimulation {
             SimulationStats stats
     ) {}
 
+    private static final RandomGeneratorFactory<RandomGenerator> FAST_RNG_FACTORY =
+            RandomGeneratorFactory.of("Xoshiro256PlusPlus");
+
+    private static final class WorkerAccumulator {
+        double sumWinnings = 0.0;
+        double sumDummyWinnings = 0.0;
+        double sumHours = 0.0;
+        double lowestWinnings = Double.POSITIVE_INFINITY;
+        double highestWinnings = Double.NEGATIVE_INFINITY;
+        final SimulationStats stats = new SimulationStats();
+    }
+
     private LaunchSimulation() {}
 
     private static long mixSeed(long baseSeed, long salt) {
@@ -84,34 +96,37 @@ public class LaunchSimulation {
         int NUM_DUMMY = config.numDummy();
         Long baseSeed = config.seed();
 
-        // 1. Thread-safe storage: Every index is accessed by exactly one game ID
-        double[] allTableWinnings = new double[NUM_GAMES];
-        double[] allDummyWinnings = new double[NUM_GAMES];
-        double[] allHoursSpent = new double[NUM_GAMES];
-
         int cores = Runtime.getRuntime().availableProcessors();
         int workerCount = Math.max(1, Math.min(cores, Math.max(1, NUM_GAMES)));
         ExecutorService executor = Executors.newFixedThreadPool(workerCount);
-        AtomicInteger nextGameId = new AtomicInteger(0);
-        SimulationStats[] workerStats = new SimulationStats[workerCount];
+        WorkerAccumulator[] accumulators = new WorkerAccumulator[workerCount];
         List<Future<?>> futures = new ArrayList<>(workerCount);
 
         System.out.println("Starting " + NUM_GAMES + " games across " + cores + " threads...");
 
+        // Deterministic contiguous range partitioning: O(cores) memory, zero atomic contention,
+        // and byte-for-byte deterministic floating-point aggregation for seeded runs.
+        int baseChunk = NUM_GAMES / workerCount;
+        int remainder = NUM_GAMES % workerCount;
+        int rangeStart = 0;
+
         for (int w = 0; w < workerCount; w++) {
-            final int workerIdx = w;
-            workerStats[workerIdx] = new SimulationStats();
+            final int startId = rangeStart;
+            final int endId = startId + baseChunk + (w < remainder ? 1 : 0);
+            rangeStart = endId;
+
+            WorkerAccumulator acc = new WorkerAccumulator();
+            accumulators[w] = acc;
+
             futures.add(executor.submit(() -> {
-                SimulationStats localStats = workerStats[workerIdx];
-                int gameId;
-                while ((gameId = nextGameId.getAndIncrement()) < NUM_GAMES) {
+                for (int gameId = startId; gameId < endId; gameId++) {
                     ArrayList<BlackjackBot> players = new ArrayList<>(NUM_PLAYERS + NUM_DUMMY);
                     for (int j = 1; j <= NUM_PLAYERS; j++) {
                         players.add(new BlackjackBot(j));
                     }
                     for (int j = 1; j <= NUM_DUMMY; j++) {
                         if (baseSeed != null) {
-                            Random dummyRng = new Random(mixSeed(baseSeed, gameId * 31L + 1000L + j));
+                            RandomGenerator dummyRng = FAST_RNG_FACTORY.create(mixSeed(baseSeed, gameId * 31L + 1000L + j));
                             players.add(new DummyBot(-j, dummyRng, 0.25));
                         } else {
                             players.add(new DummyBot(-j));
@@ -119,17 +134,23 @@ public class LaunchSimulation {
                     }
 
                     // Construct Game (and shuffle Deck) inside worker thread on demand
-                    Random deckRng = (baseSeed != null)
-                            ? new Random(mixSeed(baseSeed, gameId * 31L + 1L))
+                    RandomGenerator deckRng = (baseSeed != null)
+                            ? FAST_RNG_FACTORY.create(mixSeed(baseSeed, gameId * 31L + 1L))
                             : null;
                     Game game = new Game(gameId, players, config, deckRng);
                     game.run();
 
-                    // Write to the specific index. No sync needed because gameId is unique.
-                    allTableWinnings[gameId] = game.getWinnings();
-                    allDummyWinnings[gameId] = game.getDummyWinnings();
-                    allHoursSpent[gameId] = game.getHoursSpentCounting();
-                    localStats.merge(game.getStats());
+                    double gameWinnings = game.getWinnings();
+                    acc.sumWinnings += gameWinnings;
+                    acc.sumDummyWinnings += game.getDummyWinnings();
+                    acc.sumHours += game.getHoursSpentCounting();
+                    if (gameWinnings > acc.highestWinnings) {
+                        acc.highestWinnings = gameWinnings;
+                    }
+                    if (gameWinnings < acc.lowestWinnings) {
+                        acc.lowestWinnings = gameWinnings;
+                    }
+                    acc.stats.merge(game.getStats());
                 }
             }));
         }
@@ -151,29 +172,24 @@ public class LaunchSimulation {
 
         System.out.println("All simulations have successfully completed.");
 
-        double sumWinnings = 0;
-        double sumDummyWinnings = 0;
-        double sumHours = 0;
-        double highest = NUM_GAMES > 0 ? Double.NEGATIVE_INFINITY : 0;
-        double lowest = NUM_GAMES > 0 ? Double.POSITIVE_INFINITY : 0;
-
-        for (int i = 0; i < NUM_GAMES; i++) {
-            double gameWinnings = allTableWinnings[i];
-            sumWinnings += gameWinnings;
-            sumDummyWinnings += allDummyWinnings[i];
-            sumHours += allHoursSpent[i];
-
-            if (gameWinnings > highest) {
-                highest = gameWinnings;
-            }
-            if (gameWinnings < lowest) {
-                lowest = gameWinnings;
-            }
-        }
+        double sumWinnings = 0.0;
+        double sumDummyWinnings = 0.0;
+        double sumHours = 0.0;
+        double highest = NUM_GAMES > 0 ? Double.NEGATIVE_INFINITY : 0.0;
+        double lowest = NUM_GAMES > 0 ? Double.POSITIVE_INFINITY : 0.0;
 
         SimulationStats totalStats = new SimulationStats();
-        for (SimulationStats ws : workerStats) {
-            totalStats.merge(ws);
+        for (WorkerAccumulator acc : accumulators) {
+            sumWinnings += acc.sumWinnings;
+            sumDummyWinnings += acc.sumDummyWinnings;
+            sumHours += acc.sumHours;
+            if (acc.highestWinnings > highest) {
+                highest = acc.highestWinnings;
+            }
+            if (acc.lowestWinnings < lowest) {
+                lowest = acc.lowestWinnings;
+            }
+            totalStats.merge(acc.stats);
         }
 
         double avgWinnings = NUM_GAMES > 0 ? sumWinnings / NUM_GAMES : 0;
@@ -260,18 +276,20 @@ public class LaunchSimulation {
             GameConfig c = r.config();
             SimulationStats.RiskMetrics b = r.perBotMetrics();
             SimulationStats.RiskMetrics p = r.pooledTableMetrics();
+            String botN0 = (b != null && Double.isFinite(b.n0())) ? String.format(Locale.US, "%.4f", b.n0()) : "";
+            String pooledN0 = (p != null && Double.isFinite(p.n0())) ? String.format(Locale.US, "%.4f", p.n0()) : "";
             sb.append(String.format(Locale.US,
-                    "%.2f,%d,%d,%d,%d,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f%n",
+                    "%.2f,%d,%d,%d,%d,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%s,%.4f,%.4f,%.4f,%s,%.4f%n",
                     c.deckPenetrationPct(), c.shoeSize(), c.numGames(), c.numPlayers(), c.numDummy(),
                     c.countingSystem().cliName(),
                     r.avgTableWinnings(), r.expectedHourly(), r.avgDummyWinnings(), r.dummyHourly(),
                     b != null ? b.evPerHour() : 0.0,
                     b != null ? b.sdPerHour() : 0.0,
-                    b != null && Double.isFinite(b.n0()) ? b.n0() : 0.0,
+                    botN0,
                     b != null ? b.score() : 0.0,
                     p != null ? p.evPerHour() : 0.0,
                     p != null ? p.sdPerHour() : 0.0,
-                    p != null && Double.isFinite(p.n0()) ? p.n0() : 0.0,
+                    pooledN0,
                     p != null ? p.score() : 0.0));
         }
         Files.writeString(path, sb.toString(), StandardCharsets.UTF_8);

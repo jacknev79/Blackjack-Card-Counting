@@ -1,8 +1,8 @@
 import java.util.ArrayList;
-import java.util.Random;
+import java.util.random.RandomGenerator;
 
 /**
- * Manages the Blackjack shoe, Hi-Lo running/true count tracking, card dealing,
+ * Manages the Blackjack shoe, running/true count tracking, card dealing,
  * early/late surrender triggers, insurance resolution, and dealer drawing rules ({@code S17}/{@code H17}).
  */
 public class Dealer {
@@ -10,10 +10,9 @@ public class Dealer {
     Hand hand;
     ArrayList<BlackjackBot> players;
     final GameConfig config;
-    private final Random shuffleRandom;
+    private final RandomGenerator shuffleRandom;
     int shoeSize;
     int runningCount;
-    int trueCount;
     boolean h17;
 
     // Surrender Flags
@@ -38,13 +37,12 @@ public class Dealer {
      * @param config        active table and simulation configuration
      * @param shuffleRandom optional RNG for deterministic shoe shuffling
      */
-    public Dealer(ArrayList<BlackjackBot> players, GameConfig config, Random shuffleRandom) {
+    public Dealer(ArrayList<BlackjackBot> players, GameConfig config, RandomGenerator shuffleRandom) {
         this.players = players;
         this.config = config;
         this.shuffleRandom = shuffleRandom;
         this.shoeSize = config.shoeSize();
         this.runningCount = config.countingSystem().initialRunningCount(this.shoeSize);
-        this.trueCount = 0;
         this.h17 = config.hitSoft17();
         this.holeCardCounted = true;
 
@@ -65,15 +63,27 @@ public class Dealer {
     }
 
     /**
-     * Reshuffles a fresh shoe, burns configured cards, and resets the count to the
+     * Reshuffles the existing shoe in-place, burns configured cards, and resets the count to the
      * {@link CountingSystem}'s initial running count for Continuous Shuffling Machine ({@code --csm}) mode.
      */
     public void resetShoeForCsm() {
-        this.deck = new Deck(this.shoeSize, this.shuffleRandom);
+        this.deck.reset(this.shoeSize, this.shuffleRandom);
         burnCards(this.config.burnCards());
         this.runningCount = config.countingSystem().initialRunningCount(this.shoeSize);
-        this.trueCount = 0;
         this.holeCardCounted = true;
+    }
+
+    /**
+     * Sets the dealer's hand from manually drawn upcard and uncounted hole card
+     * (used by interactive sessions like {@link TrainerSession}) and marks the hole card
+     * as unrevealed so {@link #revealHoleCard()} counts it exactly once.
+     *
+     * @param dealerUp   already-counted face-up dealer card
+     * @param dealerHole hidden uncounted dealer hole card
+     */
+    public void setHandWithUnrevealedHole(Card dealerUp, Card dealerHole) {
+        this.hand = new Hand(dealerUp, dealerHole, 0);
+        this.holeCardCounted = false;
     }
 
     /**
@@ -254,8 +264,12 @@ public class Dealer {
      * Returns the Blackjack point rank ({@code 1}–{@code 10}) of the dealer's face-up card.
      *
      * @return dealer upcard rank
+     * @throws IllegalStateException if the dealer has no active hand or face-up card
      */
     public int upCard() {
+        if (this.hand == null || this.hand.getCard() == null) {
+            throw new IllegalStateException("Dealer has no active hand or upcard.");
+        }
         return this.hand.getCard().getRank();
     }
 }

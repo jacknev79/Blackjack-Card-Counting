@@ -1,8 +1,7 @@
 import java.util.ArrayList;
-import java.util.HashMap;
 
 /**
- * Automated Hi-Lo card-counting Blackjack bot.
+ * Automated card-counting Blackjack bot.
  * <p>
  * Selects wagers via {@link GameConfig.BetSpread}, applies {@link GameConfig.CoverRules}
  * anti-heat constraints, takes insurance at {@code trueCount >= 3}, surrenders according to
@@ -30,7 +29,7 @@ public class BlackjackBot extends Player {
 
     @Override
     public void play(Dealer dealer) {
-        String upcardKey = String.valueOf(dealer.upCard());
+        int upcard = dealer.upCard();
         GameConfig config = dealer.getConfig();
         // Standard for-loop allows hands.size() to grow dynamically if we split
         for (int i = 0; i < hands.size(); i++) {
@@ -45,63 +44,54 @@ public class BlackjackBot extends Player {
                     break;
                 }
 
-                String move = null;
-                String pairKey = String.valueOf(hand.getCard().getRank());
-                String scoreKey = String.valueOf(hand.getScore());
+                int score = hand.getScore();
                 int truecount = dealer.getTrueCount();
 
                 // 1. CHECK SPLIT STRATEGY (including count-based split deviations like 10,10 vs 5/6)
                 if (canSplit(hand, dealer)) {
-                    boolean shouldSplit = false;
-                    String splitDeviation = lookupDeviation(upcardKey, scoreKey, truecount);
-                    if ("split".equalsIgnoreCase(splitDeviation)) {
-                        shouldSplit = true;
-                    } else if (strategy.getSplitStrategy().get(upcardKey) != null) {
-                        String decision = strategy.getSplitStrategy().get(upcardKey).get(pairKey);
-                        if ("split".equalsIgnoreCase(decision)) {
-                            shouldSplit = true;
-                        }
-                    }
-
-                    if (shouldSplit) {
+                    byte splitDev = strategy.lookupDeviationFast(upcard, score, truecount);
+                    if (splitDev == BlackjackStrategyLoader.ACTION_SPLIT
+                            || strategy.shouldSplitFast(upcard, hand.getCard().getRank())) {
                         split(hand, dealer.takeCard(), dealer.takeCard());
                         continue;
                     }
                 }
+
+                byte action = BlackjackStrategyLoader.ACTION_NONE;
 
                 // 2. CHECK SOFT STRATEGY (count deviations in deviationStrategies apply to hard totals / pairs, not soft hands)
                 if (isSoft(hand)) {
                     int scoreWithoutFirstAce = getScoresExceptFirstAce(hand);
                     if (scoreWithoutFirstAce == 1) {
                         // Unsplit A,A (Soft 12): always Hit
-                        move = "H";
-                    } else if (strategy.getSoftStrategy().get(upcardKey) != null) {
-                        move = strategy.getSoftStrategy().get(upcardKey).get(String.valueOf(scoreWithoutFirstAce));
+                        action = BlackjackStrategyLoader.ACTION_HIT;
+                    } else {
+                        action = strategy.lookupSoftFast(upcard, scoreWithoutFirstAce);
                     }
                 } else {
                     // 3. CHECK HARD DEVIATIONS THEN BASIC HARD STRATEGY
-                    move = lookupDeviation(upcardKey, scoreKey, truecount);
-                    if ("split".equalsIgnoreCase(move)) {
-                        move = "S";
+                    action = strategy.lookupDeviationFast(upcard, score, truecount);
+                    if (action == BlackjackStrategyLoader.ACTION_SPLIT) {
+                        action = BlackjackStrategyLoader.ACTION_STAND;
                     }
-                    if (move == null && strategy.getHardStrategy().get(upcardKey) != null) {
-                        move = strategy.getHardStrategy().get(upcardKey).get(scoreKey);
+                    if (action == BlackjackStrategyLoader.ACTION_NONE) {
+                        action = strategy.lookupHardFast(upcard, score);
                     }
                 }
 
                 // 4. FAILSAFE
-                if (move == null) {
-                    move = (hand.getScore() >= 17) ? "S" : "H";
+                if (action == BlackjackStrategyLoader.ACTION_NONE) {
+                    action = (score >= 17) ? BlackjackStrategyLoader.ACTION_STAND : BlackjackStrategyLoader.ACTION_HIT;
                 }
 
                 // 5. EXECUTE MOVE
-                if (move.equals("S")) {
+                if (action == BlackjackStrategyLoader.ACTION_STAND) {
                     break;
-                } else if (move.equals("H")) {
+                } else if (action == BlackjackStrategyLoader.ACTION_HIT) {
                     Card card = dealer.takeCard();
                     if (card == null) break;
                     hand.hit(card);
-                } else if (move.equals("D")) {
+                } else if (action == BlackjackStrategyLoader.ACTION_DOUBLE) {
                     // Standard Double Down: Hit once and force stand (subject to DAS & DoubleRule)
                     if (canDoubleHand(hand, config)) {
                         Card card = dealer.takeCard();
@@ -109,7 +99,7 @@ public class BlackjackBot extends Player {
                         hand.hit(card);
                         hand.bet *= 2;
                         break;
-                    } else if (hand.getScore() >= 18) {
+                    } else if (score >= 18) {
                         // Soft 18/19 (Ds): Stand when doubling is not permitted
                         break;
                     } else {
@@ -118,32 +108,11 @@ public class BlackjackBot extends Player {
                         if (card == null) break;
                         hand.hit(card);
                     }
+                } else {
+                    break;
                 }
             }
         }
-    }
-
-    private String lookupDeviation(String upcardKey, String scoreKey, int trueCount) {
-        HashMap<String, HashMap<String, String>>[] deviations = strategy.getDeviationStrategies();
-        if (trueCount >= 0) {
-            int maxIndex = Math.min(trueCount, deviations.length - 1);
-            for (int j = maxIndex; j >= 0; j--) {
-                HashMap<String, String> dealerMap = deviations[j].get(upcardKey);
-                if (dealerMap != null) {
-                    String devMove = dealerMap.get(scoreKey);
-                    if (devMove != null) {
-                        return devMove;
-                    }
-                }
-            }
-        } else {
-            // Negative true counts: TC 0 index plays (e.g. 16v10, 12v4/5/6, 13v2/3) Hit below TC 0
-            HashMap<String, String> tcZeroMap = deviations[0].get(upcardKey);
-            if (tcZeroMap != null && "S".equals(tcZeroMap.get(scoreKey))) {
-                return "H";
-            }
-        }
-        return null;
     }
 
     /**
@@ -197,7 +166,7 @@ public class BlackjackBot extends Player {
         if (hands.isEmpty()) return;
 
         Hand initialHand = hands.getFirst();
-        String upcardKey = String.valueOf(dealer.upCard());
+        int upcard = dealer.upCard();
 
         // Only allow surrender on initial 2-card unsplit hard hands (never surrender Blackjack, Soft hands, or Splitting Pairs)
         if (hands.size() == 1
@@ -205,13 +174,10 @@ public class BlackjackBot extends Player {
                 && !initialHand.isFromSplit()
                 && initialHand.getScore() < 21
                 && !isSoft(initialHand)) {
-            if (isSplittable(initialHand) && strategy.getSplitStrategy().get(upcardKey) != null) {
-                String pairKey = String.valueOf(initialHand.getCard().getRank());
-                if ("split".equalsIgnoreCase(strategy.getSplitStrategy().get(upcardKey).get(pairKey))) {
-                    return;
-                }
+            if (isSplittable(initialHand) && strategy.shouldSplitFast(upcard, initialHand.getCard().getRank())) {
+                return;
             }
-            if (strategy.shouldSurrender(upcardKey, String.valueOf(initialHand.getScore()))) {
+            if (strategy.shouldSurrenderFast(upcard, initialHand.getScore())) {
                 this.winnings -= 0.5 * initialHand.getBet();
                 hands.clear(); // Safe to clear here since it's the only hand
             }

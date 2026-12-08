@@ -5,11 +5,14 @@ import java.util.ArrayList;
  * and split origin flags ({@code fromSplit} and {@code splitAces}).
  */
 public class Hand {
-    ArrayList<Card> hand = new ArrayList<>();
+    ArrayList<Card> hand = new ArrayList<>(4);
     Card card;
     Card hole;
     int bet;
     int score;
+    private int hardSum;
+    private boolean hasAce;
+    private boolean soft;
     private boolean fromSplit;
     private boolean splitAces;
 
@@ -38,35 +41,37 @@ public class Hand {
         this.bet = bet;
         this.fromSplit = false;
         this.splitAces = false;
+        this.hardSum = 0;
+        this.hasAce = false;
         if (card != null) {
             hand.add(card);
+            addCardToScore(card);
         }
         if (hole != null) {
             hand.add(hole);
+            addCardToScore(hole);
         }
-        recalculateScore();
+        updateDerivedScore();
     }
 
     void hit(Card card) {
         if (card == null) return;
         hand.add(card);
-        recalculateScore();
+        addCardToScore(card);
+        updateDerivedScore();
     }
 
-    private void recalculateScore() {
-        int sum = 0;
-        boolean ace = false;
-        for (int i = 0; i != hand.size(); i++){
-            Card c = hand.get(i);
-            if (c == null) continue;
-            int num = c.getRank();
-            if (num == 1) {
-                ace = true;
-            }
-            sum += num;
+    private void addCardToScore(Card c) {
+        int num = c.getRank();
+        if (num == 1) {
+            hasAce = true;
         }
-        if (ace && sum <= 11) sum += 10;
-        score = sum;
+        hardSum += num;
+    }
+
+    private void updateDerivedScore() {
+        soft = hasAce && hardSum <= 11;
+        score = soft ? hardSum + 10 : hardSum;
     }
 
     /**
@@ -76,17 +81,7 @@ public class Hand {
      * @return {@code true} if the hand is soft
      */
     public boolean isSoft() {
-        int hardSum = 0;
-        boolean hasAce = false;
-        for (Card c : hand) {
-            if (c == null) continue;
-            int num = c.getRank();
-            if (num == 1) {
-                hasAce = true;
-            }
-            hardSum += num;
-        }
-        return hasAce && hardSum <= 11;
+        return soft;
     }
 
     /**
@@ -105,13 +100,17 @@ public class Hand {
     void replaceHoleCard(Card newCard){
         this.hole = newCard;
         this.hand.clear();
+        this.hardSum = 0;
+        this.hasAce = false;
         if (this.card != null) {
             this.hand.add(this.card);
+            addCardToScore(this.card);
         }
         if (newCard != null) {
             this.hand.add(newCard);
+            addCardToScore(newCard);
         }
-        recalculateScore();
+        updateDerivedScore();
     }
 
     /**

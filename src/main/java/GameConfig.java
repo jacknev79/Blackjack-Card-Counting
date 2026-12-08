@@ -406,9 +406,37 @@ public record GameConfig(
     }
 
     /**
-     * Compact constructor applying default values for optional null components.
+     * Compact constructor validating structural invariants and applying defaults for optional null components.
      */
     public GameConfig {
+        if (numPlayers < 0 || numDummy < 0) {
+            throw new IllegalArgumentException("numPlayers and numDummy must be >= 0");
+        }
+        if (shoeSize <= 0) {
+            throw new IllegalArgumentException("shoeSize must be > 0");
+        }
+        if (numGames < 0) {
+            throw new IllegalArgumentException("numGames must be >= 0");
+        }
+        if (Double.isNaN(deckPenetrationPct) || Double.isInfinite(deckPenetrationPct)
+                || deckPenetrationPct < 0.0 || deckPenetrationPct > 100.0) {
+            throw new IllegalArgumentException("deckPenetrationPct must be between 0.0 and 100.0");
+        }
+        if (maxSplits < 0) {
+            throw new IllegalArgumentException("maxSplits must be >= 0");
+        }
+        if (burnCards < 0 || burnCards >= shoeSize * 52) {
+            throw new IllegalArgumentException("burnCards must be between 0 and shoeSize*52 - 1");
+        }
+        if (tableMax < 0) {
+            throw new IllegalArgumentException("tableMax must be >= 0");
+        }
+        if (bankroll != null && (Double.isNaN(bankroll) || Double.isInfinite(bankroll) || bankroll <= 0.0)) {
+            throw new IllegalArgumentException("bankroll must be finite and > 0");
+        }
+        if (wongInTc != null && wongOutTc != null && wongInTc <= wongOutTc) {
+            throw new IllegalArgumentException("wongInTc must be strictly greater than wongOutTc");
+        }
         if (doubleRule == null) {
             doubleRule = DoubleRule.ANY;
         }

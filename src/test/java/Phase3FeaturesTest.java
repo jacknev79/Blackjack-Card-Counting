@@ -163,9 +163,19 @@ public class Phase3FeaturesTest {
         assertTrue(transcript.contains("=== Trainer Session Summary ==="));
         assertEquals(1, session.getRoundsPlayed());
 
-        // Direct optimal recommendation check: Hard 16 vs 10 (no surrender) -> H
+        // Direct optimal recommendation check with True Count deviations:
+        // Hard 16 vs 10 (no surrender): Hit at TC < 0, Stand at TC >= 0 (Illustrious 18)
         Hand hard16 = new Hand(new Card('H', "10"), new Card('C', "6"), 25);
-        assertEquals("H", session.recommendOptimalMove(hard16, 1, "10", 0, 50));
+        assertEquals("H", session.recommendOptimalMove(hard16, 1, "10", -1, 50));
+        assertEquals("S", session.recommendOptimalMove(hard16, 1, "10", 0, 50));
+        // Hard 15 vs 10 (no surrender): Hit at TC 0, Stand at TC >= 4
+        Hand hard15 = new Hand(new Card('H', "10"), new Card('C', "5"), 25);
+        assertEquals("H", session.recommendOptimalMove(hard15, 1, "10", 0, 50));
+        assertEquals("S", session.recommendOptimalMove(hard15, 1, "10", 4, 50));
+        // Pair of 10s vs 6: Stand at TC 0, Split at TC >= 4
+        Hand pair10 = new Hand(new Card('H', "10"), new Card('C', "K"), 25);
+        assertEquals("S", session.recommendOptimalMove(pair10, 1, "6", 0, 50));
+        assertEquals("SPLIT", session.recommendOptimalMove(pair10, 1, "6", 4, 50));
         // Pair of 8s vs 10 -> SPLIT
         Hand pair8 = new Hand(new Card('H', "8"), new Card('C', "8"), 25);
         assertEquals("SPLIT", session.recommendOptimalMove(pair8, 1, "10", 0, 50));

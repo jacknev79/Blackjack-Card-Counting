@@ -27,18 +27,70 @@ public class BlackjackStrategyLoader {
         InputStream open(String resourcePath) throws IOException;
     }
 
+    /** Primitive action code: no entry present in strategy table (fall back to failsafe). */
+    public static final byte ACTION_NONE = 0;
+    /** Primitive action code: Hit ({@code "H"}). */
+    public static final byte ACTION_HIT = 1;
+    /** Primitive action code: Stand ({@code "S"}). */
+    public static final byte ACTION_STAND = 2;
+    /** Primitive action code: Double Down ({@code "D"}). */
+    public static final byte ACTION_DOUBLE = 3;
+    /** Primitive action code: Split pair ({@code "split"}). */
+    public static final byte ACTION_SPLIT = 4;
+    /** Primitive action code: unrecognized non-null move string (e.g. {@code "dont_split"} or custom token). */
+    public static final byte ACTION_UNKNOWN = 5;
+
+    private final class TrackingMap<K, V> extends HashMap<K, V> {
+        @Override
+        public V put(K key, V value) {
+            fastTablesDirty = true;
+            return super.put(key, value);
+        }
+
+        @Override
+        public void putAll(java.util.Map<? extends K, ? extends V> m) {
+            fastTablesDirty = true;
+            super.putAll(m);
+        }
+
+        @Override
+        public V remove(Object key) {
+            fastTablesDirty = true;
+            return super.remove(key);
+        }
+
+        @Override
+        public void clear() {
+            fastTablesDirty = true;
+            super.clear();
+        }
+    }
+
     // The single cached instance
     private static volatile BlackjackStrategyLoader instance;
 
     private final GameConfig config;
 
-    private HashMap<String, HashMap<String, String>> hardStrategy = new HashMap<>();
-    private HashMap<String, HashMap<String, String>> softStrategy = new HashMap<>();
-    private HashMap<String, HashMap<String, String>> splitStrategy = new HashMap<>();
-    private HashMap<String, HashMap<String, Boolean>> surrenderStrategy = new HashMap<>();
+    private HashMap<String, HashMap<String, String>> hardStrategy = new TrackingMap<>();
+    private HashMap<String, HashMap<String, String>> softStrategy = new TrackingMap<>();
+    private HashMap<String, HashMap<String, String>> splitStrategy = new TrackingMap<>();
+    private HashMap<String, HashMap<String, Boolean>> surrenderStrategy = new TrackingMap<>();
 
     // The deviations array: Index is the True Count (0-5)
     private final HashMap<String, HashMap<String, String>>[] deviationStrategies;
+
+    private static final class FastTables {
+        final byte[][] hardTable = new byte[11][22];
+        final byte[][] softTable = new byte[11][10];
+        final byte[][] splitTable = new byte[11][11];
+        final boolean[][] surrenderTable = new boolean[11][22];
+        // Index 0 = negative TC (< 0), indices 1..6 = TC 0..5 (pre-cascaded for O(1) lookup)
+        final byte[][][] deviationTable = new byte[7][11][22];
+    }
+
+    // Compiled L1-cache-friendly primitive lookup tables (atomic immutable snapshot)
+    private volatile boolean fastTablesDirty = true;
+    private volatile FastTables fastTables;
 
     // 1. Private constructor: Executed once during initialize()
     @SuppressWarnings("unchecked")
@@ -48,10 +100,10 @@ public class BlackjackStrategyLoader {
         // Initialize the array to size 6
         this.deviationStrategies = new HashMap[6];
         for (int i = 0; i < 6; i++) {
-            deviationStrategies[i] = new HashMap<>();
+            deviationStrategies[i] = new TrackingMap<>();
         }
 
-        // Load standard files from the classpath
+        // Load standard files from the classpath (fail-fast if any required resource is missing/corrupt)
         loadAllStrategies();
 
         // Populate the deviations array
@@ -59,6 +111,9 @@ public class BlackjackStrategyLoader {
 
         // Apply composable rule overlays (DAS/NDAS, Double-On restrictions)
         applyRuleOverlays();
+
+        // Compile fast primitive tables
+        rebuildFastTables();
     }
 
     /**
@@ -192,21 +247,39 @@ public class BlackjackStrategyLoader {
      * Helper to insert data into the nested structure.
      */
     private void addDev(int tc, String dealer, String player, String move) {
-        deviationStrategies[tc].putIfAbsent(dealer, new HashMap<>());
+        deviationStrategies[tc].putIfAbsent(dealer, new TrackingMap<>());
         ParsedMoveResult result = parseMove(move);
         deviationStrategies[tc].get(dealer).put(player, result.standardMove());
     }
 
     private void loadAllStrategies() {
-        this.surrenderStrategy = new HashMap<>();
-        this.hardStrategy = loadCategory("hard");
-        this.softStrategy = loadCategory("soft");
-        this.splitStrategy = loadCategory("split");
+        this.surrenderStrategy = new TrackingMap<>();
+        this.hardStrategy = loadCategoryStrict("hard");
+        this.softStrategy = loadCategoryStrict("soft");
+        this.splitStrategy = loadCategoryStrict("split");
         System.out.println("Global Strategy Loader Initialized.");
     }
 
+    HashMap<String, HashMap<String, String>> loadCategoryStrict(String categoryName) {
+        HashMap<String, HashMap<String, String>> categoryMap = new TrackingMap<>();
+        String[] dealerUpcards = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
+
+        for (String upcard : dealerUpcards) {
+            String resourcePath = (categoryName == null || categoryName.isBlank())
+                    ? ""
+                    : "/" + categoryName.trim() + "/" + upcard + ".properties";
+            try {
+                HashMap<String, String> handMovesMap = loadPropertiesFromClasspathOrThrow(resourcePath, upcard);
+                categoryMap.put(upcard, handMovesMap);
+            } catch (IOException e) {
+                throw new IllegalStateException("Failed to load required strategy resource: " + resourcePath, e);
+            }
+        }
+        return categoryMap;
+    }
+
     HashMap<String, HashMap<String, String>> loadCategory(String categoryName) {
-        HashMap<String, HashMap<String, String>> categoryMap = new HashMap<>();
+        HashMap<String, HashMap<String, String>> categoryMap = new TrackingMap<>();
         String[] dealerUpcards = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
 
         for (String upcard : dealerUpcards) {
@@ -244,12 +317,12 @@ public class BlackjackStrategyLoader {
             throw new FileNotFoundException("Strategy input stream is null for resource: " + resourcePath);
         }
 
-        HashMap<String, String> movesMap = new HashMap<>();
+        HashMap<String, String> movesMap = new TrackingMap<>();
         Properties properties = new Properties();
 
         HashMap<String, Boolean> dealerSurrenderMap = null;
         if (dealerUpcardKey != null) {
-            surrenderStrategy.putIfAbsent(dealerUpcardKey, new HashMap<>());
+            surrenderStrategy.putIfAbsent(dealerUpcardKey, new TrackingMap<>());
             dealerSurrenderMap = surrenderStrategy.get(dealerUpcardKey);
         }
 
@@ -282,7 +355,7 @@ public class BlackjackStrategyLoader {
 
     HashMap<String, String> loadProperties(String resourcePath, String dealerUpcardKey, ResourceStreamSupplier streamSupplier) {
         if (dealerUpcardKey != null) {
-            surrenderStrategy.putIfAbsent(dealerUpcardKey, new HashMap<>());
+            surrenderStrategy.putIfAbsent(dealerUpcardKey, new TrackingMap<>());
         }
 
         try {
@@ -365,7 +438,13 @@ public class BlackjackStrategyLoader {
         for (HashMap<String, String> upcardMap : softStrategy.values()) {
             for (String nonAceKey : upcardMap.keySet()) {
                 if ("D".equals(upcardMap.get(nonAceKey))) {
-                    int nonAceVal = Integer.parseInt(nonAceKey);
+                    int nonAceVal;
+                    try {
+                        nonAceVal = Integer.parseInt(nonAceKey);
+                    } catch (NumberFormatException e) {
+                        throw new IllegalStateException(
+                                "Invalid numeric soft-hand key '" + nonAceKey + "' in soft strategy table", e);
+                    }
                     upcardMap.put(nonAceKey, nonAceVal >= 7 ? "S" : "H");
                 }
             }
@@ -429,4 +508,178 @@ public class BlackjackStrategyLoader {
      * @return array of deviation strategy maps
      */
     public HashMap<String, HashMap<String, String>>[] getDeviationStrategies() { return deviationStrategies; }
+
+    private static byte encodeAction(String move) {
+        if (move == null) return ACTION_NONE;
+        return switch (move) {
+            case "H" -> ACTION_HIT;
+            case "S" -> ACTION_STAND;
+            case "D" -> ACTION_DOUBLE;
+            default -> "split".equalsIgnoreCase(move) ? ACTION_SPLIT : ACTION_UNKNOWN;
+        };
+    }
+
+    /**
+     * Converts a primitive action code back to its canonical string representation.
+     *
+     * @param action primitive action code
+     * @return {@code "H"}, {@code "S"}, {@code "D"}, {@code "split"}, or {@code null}
+     */
+    public static String decodeAction(byte action) {
+        return switch (action) {
+            case ACTION_HIT -> "H";
+            case ACTION_STAND -> "S";
+            case ACTION_DOUBLE -> "D";
+            case ACTION_SPLIT -> "split";
+            default -> null;
+        };
+    }
+
+    private FastTables getFastTables() {
+        FastTables snapshot = this.fastTables;
+        if (fastTablesDirty || snapshot == null) {
+            return rebuildFastTables();
+        }
+        return snapshot;
+    }
+
+    /**
+     * Recompiles the primitive lookup arrays from the underlying strategy maps into a
+     * new immutable snapshot and publishes it atomically.
+     *
+     * @return the newly compiled {@link FastTables} snapshot
+     */
+    public synchronized FastTables rebuildFastTables() {
+        if (!fastTablesDirty && this.fastTables != null) {
+            return this.fastTables;
+        }
+        FastTables t = new FastTables();
+
+        for (int u = 1; u <= 10; u++) {
+            String upKey = String.valueOf(u);
+
+            HashMap<String, String> hMap = hardStrategy.get(upKey);
+            if (hMap != null) {
+                for (int score = 0; score <= 21; score++) {
+                    t.hardTable[u][score] = encodeAction(hMap.get(String.valueOf(score)));
+                }
+            }
+
+            HashMap<String, String> sMap = softStrategy.get(upKey);
+            if (sMap != null) {
+                for (int nonAce = 0; nonAce <= 9; nonAce++) {
+                    t.softTable[u][nonAce] = encodeAction(sMap.get(String.valueOf(nonAce)));
+                }
+            }
+
+            HashMap<String, String> spMap = splitStrategy.get(upKey);
+            if (spMap != null) {
+                for (int rank = 1; rank <= 10; rank++) {
+                    t.splitTable[u][rank] = encodeAction(spMap.get(String.valueOf(rank)));
+                }
+            }
+
+            HashMap<String, Boolean> surrMap = surrenderStrategy.get(upKey);
+            if (surrMap != null) {
+                for (int score = 0; score <= 21; score++) {
+                    Boolean v = surrMap.get(String.valueOf(score));
+                    t.surrenderTable[u][score] = (v != null && v);
+                }
+            }
+
+            // Negative TC (index 0): TC 0 index plays ("S") Hit below TC 0
+            HashMap<String, String> tc0Map = deviationStrategies[0].get(upKey);
+            if (tc0Map != null) {
+                for (int score = 0; score <= 21; score++) {
+                    if ("S".equals(tc0Map.get(String.valueOf(score)))) {
+                        t.deviationTable[0][u][score] = ACTION_HIT;
+                    }
+                }
+            }
+
+            // TC 0..5 (indices 1..6): pre-cascaded from j = tc down to 0 for single-shot O(1) lookup
+            for (int tc = 0; tc < deviationStrategies.length; tc++) {
+                for (int score = 0; score <= 21; score++) {
+                    String scoreKey = String.valueOf(score);
+                    byte resolved = ACTION_NONE;
+                    for (int j = tc; j >= 0; j--) {
+                        HashMap<String, String> dMap = deviationStrategies[j].get(upKey);
+                        if (dMap != null) {
+                            String move = dMap.get(scoreKey);
+                            if (move != null) {
+                                resolved = encodeAction(move);
+                                break;
+                            }
+                        }
+                    }
+                    t.deviationTable[tc + 1][u][score] = resolved;
+                }
+            }
+        }
+        this.fastTables = t;
+        this.fastTablesDirty = false;
+        return t;
+    }
+
+    /**
+     * Zero-allocation lookup for hard-hand basic strategy.
+     *
+     * @param dealerUpcard dealer upcard rank ({@code 1}–{@code 10})
+     * @param hardScore    player hard hand total ({@code 0}–{@code 21})
+     * @return primitive action code
+     */
+    public byte lookupHardFast(int dealerUpcard, int hardScore) {
+        if (dealerUpcard < 1 || dealerUpcard > 10 || hardScore < 0 || hardScore > 21) return ACTION_NONE;
+        return getFastTables().hardTable[dealerUpcard][hardScore];
+    }
+
+    /**
+     * Zero-allocation lookup for soft-hand basic strategy.
+     *
+     * @param dealerUpcard dealer upcard rank ({@code 1}–{@code 10})
+     * @param nonAceTotal  sum of all cards except the first Ace ({@code 0}–{@code 9})
+     * @return primitive action code
+     */
+    public byte lookupSoftFast(int dealerUpcard, int nonAceTotal) {
+        if (dealerUpcard < 1 || dealerUpcard > 10 || nonAceTotal < 0 || nonAceTotal > 9) return ACTION_NONE;
+        return getFastTables().softTable[dealerUpcard][nonAceTotal];
+    }
+
+    /**
+     * Zero-allocation lookup for pair-splitting basic strategy.
+     *
+     * @param dealerUpcard dealer upcard rank ({@code 1}–{@code 10})
+     * @param pairRank     rank value of the pair ({@code 1}–{@code 10})
+     * @return {@code true} if basic strategy says to split
+     */
+    public boolean shouldSplitFast(int dealerUpcard, int pairRank) {
+        if (dealerUpcard < 1 || dealerUpcard > 10 || pairRank < 1 || pairRank > 10) return false;
+        return getFastTables().splitTable[dealerUpcard][pairRank] == ACTION_SPLIT;
+    }
+
+    /**
+     * Zero-allocation lookup for surrender strategy.
+     *
+     * @param dealerUpcard dealer upcard rank ({@code 1}–{@code 10})
+     * @param hardScore    player hard hand total ({@code 0}–{@code 21})
+     * @return {@code true} if the hand should surrender
+     */
+    public boolean shouldSurrenderFast(int dealerUpcard, int hardScore) {
+        if (dealerUpcard < 1 || dealerUpcard > 10 || hardScore < 0 || hardScore > 21) return false;
+        return getFastTables().surrenderTable[dealerUpcard][hardScore];
+    }
+
+    /**
+     * Zero-allocation single-shot lookup for True Count play deviations.
+     *
+     * @param dealerUpcard dealer upcard rank ({@code 1}–{@code 10})
+     * @param score        player hand score ({@code 0}–{@code 21})
+     * @param trueCount    current shoe true count
+     * @return primitive action code ({@link #ACTION_NONE} if no deviation applies)
+     */
+    public byte lookupDeviationFast(int dealerUpcard, int score, int trueCount) {
+        if (dealerUpcard < 1 || dealerUpcard > 10 || score < 0 || score > 21) return ACTION_NONE;
+        int tcIdx = (trueCount < 0) ? 0 : Math.min(trueCount, 5) + 1;
+        return getFastTables().deviationTable[tcIdx][dealerUpcard][score];
+    }
 }

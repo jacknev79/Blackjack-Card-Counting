@@ -84,7 +84,7 @@ public class TrainerSession {
                 break;
             }
 
-            dealer.hand = new Hand(dealerUp, dealerHole, 0);
+            dealer.setHandWithUnrevealedHole(dealerUp, dealerHole);
             Player user = new Player("Trainer");
             Hand initialHand = new Hand(pCard1, pCard2, bet);
             user.addHand(initialHand);
@@ -95,7 +95,7 @@ public class TrainerSession {
             boolean userBj = user.hasBlackjack(initialHand);
 
             if (dealerBj || userBj) {
-                dealer.runningCount += config.countingSystem().tag(dealerHole);
+                dealer.revealHoleCard();
                 out.println("Dealer reveals hole card: " + dealerHole + " (Score: " + dealer.hand.getScore() + ")");
                 if (userBj && dealerBj) {
                     out.println("Push (both Blackjack).");
@@ -114,7 +114,7 @@ public class TrainerSession {
 
             playUserHands(user, dealer);
 
-            dealer.runningCount += config.countingSystem().tag(dealerHole);
+            dealer.revealHoleCard();
             int dealerScore = dealer.play();
             out.println("Dealer final hand: " + dealer.hand.getHand() + " (Score: " + dealerScore + ")");
 
@@ -222,12 +222,13 @@ public class TrainerSession {
      * @return optimal action code
      */
     public String recommendOptimalMove(Hand hand, int numHands, String upcardKey, int trueCount, int cardsLeft) {
-        if ((config.earlySurrender() || config.lateSurrender())
-                && numHands == 1 && hand.getHand().size() == 2 && !hand.isFromSplit() && !hand.isSoft()) {
-            if (strategy.shouldSurrender(upcardKey, String.valueOf(hand.getScore()))) {
-                return "SURR";
-            }
+        int upcard;
+        try {
+            upcard = Integer.parseInt(upcardKey);
+        } catch (NumberFormatException e) {
+            upcard = 0;
         }
+        int score = hand.getScore();
 
         boolean canSplit = hand.getHand().size() == 2
                 && hand.getCard() != null && hand.getHole() != null
@@ -238,17 +239,26 @@ public class TrainerSession {
                 && (config.maxSplits() <= 0 || numHands < config.maxSplits())
                 && cardsLeft >= 2;
 
+        // 1. Surrender (never surrender a pair scheduled to split)
+        if ((config.earlySurrender() || config.lateSurrender())
+                && numHands == 1 && hand.getHand().size() == 2 && !hand.isFromSplit() && !hand.isSoft()) {
+            boolean scheduledToSplit = canSplit && strategy.shouldSplitFast(upcard, hand.getCard().getRank());
+            if (!scheduledToSplit && strategy.shouldSurrenderFast(upcard, score)) {
+                return "SURR";
+            }
+        }
+
+        // 2. Pair splitting (including True Count split deviations like 10,10 vs 5/6)
         if (canSplit) {
-            String pairKey = String.valueOf(hand.getCard().getRank());
-            String splitDecision = strategy.getSplitStrategy().get(upcardKey) != null
-                    ? strategy.getSplitStrategy().get(upcardKey).get(pairKey)
-                    : null;
-            if ("split".equalsIgnoreCase(splitDecision)) {
+            byte splitDev = strategy.lookupDeviationFast(upcard, score, trueCount);
+            if (splitDev == BlackjackStrategyLoader.ACTION_SPLIT
+                    || strategy.shouldSplitFast(upcard, hand.getCard().getRank())) {
                 return "SPLIT";
             }
         }
 
-        String move = null;
+        // 3. Soft or Hard strategy (with True Count deviations for hard totals)
+        byte action = BlackjackStrategyLoader.ACTION_NONE;
         if (hand.isSoft()) {
             int nonAce = 0;
             boolean skipped = false;
@@ -260,30 +270,34 @@ public class TrainerSession {
                 nonAce += c.getRank();
             }
             if (nonAce == 1) {
-                move = "H";
-            } else if (strategy.getSoftStrategy().get(upcardKey) != null) {
-                move = strategy.getSoftStrategy().get(upcardKey).get(String.valueOf(nonAce));
+                action = BlackjackStrategyLoader.ACTION_HIT;
+            } else {
+                action = strategy.lookupSoftFast(upcard, nonAce);
             }
         } else {
-            String scoreKey = String.valueOf(hand.getScore());
-            if (strategy.getHardStrategy().get(upcardKey) != null) {
-                move = strategy.getHardStrategy().get(upcardKey).get(scoreKey);
+            action = strategy.lookupDeviationFast(upcard, score, trueCount);
+            if (action == BlackjackStrategyLoader.ACTION_SPLIT) {
+                action = BlackjackStrategyLoader.ACTION_STAND;
+            }
+            if (action == BlackjackStrategyLoader.ACTION_NONE) {
+                action = strategy.lookupHardFast(upcard, score);
             }
         }
 
-        if (move == null) {
-            move = (hand.getScore() >= 17) ? "S" : "H";
+        if (action == BlackjackStrategyLoader.ACTION_NONE || action == BlackjackStrategyLoader.ACTION_UNKNOWN) {
+            action = (score >= 17) ? BlackjackStrategyLoader.ACTION_STAND : BlackjackStrategyLoader.ACTION_HIT;
         }
-        if ("D".equals(move)) {
+        if (action == BlackjackStrategyLoader.ACTION_DOUBLE) {
             boolean canDouble = hand.getHand().size() == 2
                     && (!hand.isFromSplit() || config.doubleAfterSplit())
                     && (!hand.isSplitAces() || config.hitSplitAces())
                     && config.doubleRule().isAllowed(hand);
             if (!canDouble) {
-                move = (hand.getScore() >= 18) ? "S" : "H";
+                action = (score >= 18) ? BlackjackStrategyLoader.ACTION_STAND : BlackjackStrategyLoader.ACTION_HIT;
             }
         }
-        return move;
+        String move = BlackjackStrategyLoader.decodeAction(action);
+        return move != null ? move : (score >= 17 ? "S" : "H");
     }
 
     private double resolveTrainerHands(Player user, int dealerScore, boolean dealerBj) {

@@ -1,5 +1,5 @@
 import java.util.ArrayList;
-import java.util.Random;
+import java.util.random.RandomGenerator;
 
 /**
  * Simulates a single Blackjack shoe (or fixed-round {@code --csm} session) on a worker thread,
@@ -41,7 +41,7 @@ public class Game implements Runnable {
      * @param config        active table and simulation configuration
      * @param shuffleRandom optional RNG for deterministic shoe shuffling
      */
-    public Game(int gameId, ArrayList<BlackjackBot> players, GameConfig config, Random shuffleRandom) {
+    public Game(int gameId, ArrayList<BlackjackBot> players, GameConfig config, RandomGenerator shuffleRandom) {
         this.gameId = gameId;
         this.players = players;
         this.config = config;
