@@ -1,8 +1,6 @@
 package com.blackjack.engine;
 
-import com.blackjack.cli.*;
 import com.blackjack.config.*;
-import com.blackjack.engine.*;
 import com.blackjack.model.*;
 import com.blackjack.strategy.*;
 
@@ -128,10 +126,14 @@ public class Phase3FeaturesTest {
 
     @Test
     void testSweepPenetrationAndCsvJsonExport(@TempDir Path tempDir) throws Exception {
-        GameConfig base = Main.parseArgs(new String[]{
-                "-p", "1", "-d", "1", "-s", "2", "-g", "4",
-                "--count-system", "ko", "--seed", "777"
-        });
+        GameConfig base = GameConfig.builder()
+                .numPlayers(1)
+                .numDummy(1)
+                .shoeSize(2)
+                .numGames(4)
+                .countingSystem(CountingSystem.KO)
+                .seed(777L)
+                .build();
         BlackjackStrategyLoader.initialize(base);
 
         List<LaunchSimulation.SimulationResult> results = LaunchSimulation.runPenetrationSweep(base, List.of(50.0, 75.0));
@@ -157,7 +159,10 @@ public class Phase3FeaturesTest {
 
     @Test
     void testTrainerSessionEvaluatesDecisionsAndCountQuiz() {
-        GameConfig cfg = Main.parseArgs(new String[]{"-s", "2", "--seed", "101"});
+        GameConfig cfg = GameConfig.builder()
+                .shoeSize(2)
+                .seed(101L)
+                .build();
         // Play 1 round: bet 25, then stand ('s') until round ends, skip count quiz, then quit ('q')
         String simulatedInput = "25\ns\ns\ns\ns\nskip\nq\n";
         Scanner scanner = new Scanner(new ByteArrayInputStream(simulatedInput.getBytes(StandardCharsets.UTF_8)));

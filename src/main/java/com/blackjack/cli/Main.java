@@ -57,7 +57,7 @@ public class Main implements Callable<Integer> {
     @Option(names = "--train", description = "Launch interactive card-counting trainer mode.")
     boolean trainMode;
 
-    public record CliOptions(
+    record CliOptions(
             GameConfig config,
             Path csvPath,
             Path jsonPath,
@@ -83,11 +83,11 @@ public class Main implements Callable<Integer> {
         return cmd;
     }
 
-    public static GameConfig parseArgs(String[] args) {
+    static GameConfig parseArgs(String[] args) {
         return parseCliOptions(args).config();
     }
 
-    public static CliOptions parseCliOptions(String[] args) {
+    static CliOptions parseCliOptions(String[] args) {
         Main root = new Main();
         CommandLine cmd = new CommandLine(root);
         cmd.setOverwrittenOptionsAllowed(true);
@@ -279,7 +279,7 @@ public class Main implements Callable<Integer> {
             exitCodeOnInvalidInput = 1,
             exitCodeOnExecutionException = 1
     )
-    public static class SimCommand implements Callable<Integer> {
+    static class SimCommand implements Callable<Integer> {
         @Mixin TableRulesMixin tableRules = new TableRulesMixin();
         @Mixin CountingAndBettingMixin countingAndBetting = new CountingAndBettingMixin();
         @Mixin SimulationMixin simulation = new SimulationMixin();
@@ -302,7 +302,7 @@ public class Main implements Callable<Integer> {
             exitCodeOnInvalidInput = 1,
             exitCodeOnExecutionException = 1
     )
-    public static class SweepCommand implements Callable<Integer> {
+    static class SweepCommand implements Callable<Integer> {
         @Mixin TableRulesMixin tableRules = new TableRulesMixin();
         @Mixin CountingAndBettingMixin countingAndBetting = new CountingAndBettingMixin();
         @Mixin SimulationMixin simulation = new SimulationMixin();
@@ -330,7 +330,7 @@ public class Main implements Callable<Integer> {
             exitCodeOnInvalidInput = 1,
             exitCodeOnExecutionException = 1
     )
-    public static class TrainCommand implements Callable<Integer> {
+    static class TrainCommand implements Callable<Integer> {
         @Mixin TableRulesMixin tableRules = new TableRulesMixin();
         @Mixin CountingAndBettingMixin countingAndBetting = new CountingAndBettingMixin();
 
@@ -345,7 +345,7 @@ public class Main implements Callable<Integer> {
         }
     }
 
-    public static class TableRulesMixin {
+    static class TableRulesMixin {
         @Option(names = {"--shoe", "-s"}, defaultValue = "6",
                 description = "Number of 52-card decks per shoe (default: ${DEFAULT-VALUE}).")
         int shoeSize = 6;
@@ -466,7 +466,7 @@ public class Main implements Callable<Integer> {
         boolean csm = false;
     }
 
-    public static class CountingAndBettingMixin {
+    static class CountingAndBettingMixin {
         @Option(names = "--count-system", defaultValue = "hilo", converter = CountingSystemConverter.class,
                 description = "Card-counting system: hilo, ko, hiopt1, hiopt2, omega2, halves, or zen (default: ${DEFAULT-VALUE}).")
         CountingSystem countingSystem = CountingSystem.HILO;
@@ -528,7 +528,7 @@ public class Main implements Callable<Integer> {
         boolean noDropAfterWin = false;
     }
 
-    public static class SimulationMixin {
+    static class SimulationMixin {
         @Option(names = {"--players", "-p"}, defaultValue = "1",
                 description = "Number of card-counting bot seats (default: ${DEFAULT-VALUE}).")
         int numPlayers = 1;
