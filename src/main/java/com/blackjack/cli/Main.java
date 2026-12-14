@@ -1,6 +1,7 @@
 package com.blackjack.cli;
 
 import com.blackjack.config.CountingSystem;
+import com.blackjack.config.DeviationSet;
 import com.blackjack.config.GameConfig;
 import com.blackjack.engine.Game;
 import com.blackjack.engine.LaunchSimulation;
@@ -171,6 +172,7 @@ public class Main implements Callable<Integer> {
                 + " | Burn Cards: " + config.burnCards()
                 + " | CSM: " + (config.csm() ? "on (" + Game.CSM_ROUNDS_PER_GAME + " rounds/game)" : "off")
                 + " | Counting: " + config.countingSystem().cliName()
+                + " | Deviations: " + config.deviations().describe(config.hitSoft17())
                 + (config.wongInTc() != null ? " | Wong-In: TC >= " + config.wongInTc() : "")
                 + (config.wongOutTc() != null ? " | Wong-Out: TC <= " + config.wongOutTc() : ""));
         System.out.println("Bet Spread: " + config.betSpread().describe()
@@ -243,6 +245,14 @@ public class Main implements Callable<Integer> {
                 cb.noDropAfterWin
         );
 
+        DeviationSet deviations = DeviationSet.fromPresets(cb.deviationsPreset);
+        if (cb.deviationsFile != null) {
+            deviations = deviations.withFile(cb.deviationsFile);
+        }
+        if (cb.inlineDeviations != null && !cb.inlineDeviations.isEmpty()) {
+            deviations = deviations.withInlineSpecs(cb.inlineDeviations);
+        }
+
         return GameConfig.builder()
                 .numPlayers(numPlayers)
                 .numDummy(numDummy)
@@ -269,6 +279,7 @@ public class Main implements Callable<Integer> {
                 .countingSystem(cb.countingSystem)
                 .wongInTc(cb.wongInTc)
                 .wongOutTc(cb.wongOutTc)
+                .deviations(deviations)
                 .build();
     }
 
@@ -526,6 +537,30 @@ public class Main implements Callable<Integer> {
         @Option(names = "--no-drop-after-win",
                 description = "Anti-heat cover: do not lower bet after a winning round.")
         boolean noDropAfterWin = false;
+
+        String deviationsPreset = "i18";
+
+        @Option(names = "--deviations",
+                description = "Comma-separated built-in deviation presets: i18 (default), fab4, none, or custom classpath preset.")
+        void setDeviationsPreset(String preset) {
+            this.deviationsPreset = preset;
+        }
+
+        @Option(names = "--no-deviations",
+                description = "Disable all True Count playing, surrender, and insurance deviations (pure Basic Strategy).")
+        void setNoDeviations(boolean enabled) {
+            if (enabled) {
+                this.deviationsPreset = "none";
+            }
+        }
+
+        @Option(names = "--deviations-file",
+                description = "Path to a custom .deviations file layered on top of active --deviations presets.")
+        Path deviationsFile;
+
+        @Option(names = {"--deviation", "--dev"},
+                description = "Add, override, or disable (:OFF) an inline deviation rule (repeatable, e.g. '16v8:7+:S', 'A,8v4>=3:D', '12v4:OFF').")
+        List<String> inlineDeviations = new ArrayList<>();
     }
 
     static class SimulationMixin {

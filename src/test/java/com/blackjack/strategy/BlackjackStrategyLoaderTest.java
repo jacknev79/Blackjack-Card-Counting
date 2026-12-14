@@ -64,15 +64,14 @@ public class BlackjackStrategyLoaderTest {
     }
 
     @Test
-    public void testHardcodedDeviationsLoading() {
+    public void testClasspathIllustrious18DeviationsLoading() {
         GameConfig config = new GameConfig(1, 0, 75, 6, 1000000, true, false, true);
         BlackjackStrategyLoader.initialize(config);
         BlackjackStrategyLoader loader = BlackjackStrategyLoader.getInstance();
 
-        assertNotNull(loader.getDeviationStrategies()[4], "True Count 4 strategy map should be initialized");
-
-        String move = loader.getDeviationStrategies()[4].get("10").get("15");
-        assertEquals("S", move, "At True Count 4 against a 10 upcard, a player total of 15 should Stand");
+        assertEquals(18, loader.getActiveDeviations().size(), "All 18 Illustrious deviations should load from classpath");
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, loader.lookupHardDeviationFast(10, 15, 4),
+                "At True Count 4 against a 10 upcard, a player total of 15 should Stand");
     }
 
     @Test
@@ -537,42 +536,40 @@ public class BlackjackStrategyLoaderTest {
     }
 
     @Test
-    public void testAllHardcodedDeviationsAcrossTrueCountsZeroThroughFive() {
-        GameConfig config = new GameConfig(1, 0, 75, 6, 100, false, true, false);
-        BlackjackStrategyLoader.initialize(config);
-        BlackjackStrategyLoader loader = BlackjackStrategyLoader.getInstance();
+    public void testAllIllustrious18DeviationsLoadedFromClasspathAcrossThresholds() {
+        GameConfig s17Config = new GameConfig(1, 0, 75, 6, 100, false, true, false);
+        BlackjackStrategyLoader loader = BlackjackStrategyLoader.forConfig(s17Config);
 
-        HashMap<String, HashMap<String, String>>[] devs = loader.getDeviationStrategies();
-        assertEquals(6, devs.length, "Deviations array must cover True Counts 0 through 5");
+        assertEquals(18, loader.getActiveDeviations().size(), "S17 Illustrious 18 preset must have 18 active rules");
 
-        // TC 0
-        assertEquals("S", devs[0].get("10").get("16"));
-        assertEquals("S", devs[0].get("2").get("13"));
-        assertEquals("S", devs[0].get("3").get("13"));
-        assertEquals("S", devs[0].get("4").get("12"));
-        assertEquals("S", devs[0].get("5").get("12"));
-        assertEquals("S", devs[0].get("6").get("12"));
+        // Insurance
+        assertFalse(loader.shouldTakeInsuranceFast(2));
+        assertTrue(loader.shouldTakeInsuranceFast(3));
 
-        // TC 1 (including Ace upcard "1")
-        assertEquals("D", devs[1].get("1").get("11"));
-        assertEquals("D", devs[1].get("2").get("9"));
+        // Positive and zero thresholds
+        assertEquals(BlackjackStrategyLoader.ACTION_NONE, loader.lookupHardDeviationFast(10, 16, -1));
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, loader.lookupHardDeviationFast(10, 16, 0));
 
-        // TC 2
-        assertEquals("S", devs[2].get("3").get("12"));
+        assertEquals(BlackjackStrategyLoader.ACTION_DOUBLE, loader.lookupHardDeviationFast(1, 11, 1));
+        assertEquals(BlackjackStrategyLoader.ACTION_DOUBLE, loader.lookupHardDeviationFast(2, 9, 1));
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, loader.lookupHardDeviationFast(3, 12, 2));
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, loader.lookupHardDeviationFast(2, 12, 3));
+        assertEquals(BlackjackStrategyLoader.ACTION_DOUBLE, loader.lookupHardDeviationFast(7, 9, 3));
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, loader.lookupHardDeviationFast(10, 15, 4));
+        assertEquals(BlackjackStrategyLoader.ACTION_SPLIT, loader.lookupPairDeviationFast(6, 10, 4));
+        assertEquals(BlackjackStrategyLoader.ACTION_DOUBLE, loader.lookupHardDeviationFast(10, 10, 4));
+        assertEquals(BlackjackStrategyLoader.ACTION_DOUBLE, loader.lookupHardDeviationFast(1, 10, 4));
+        assertEquals(BlackjackStrategyLoader.ACTION_SPLIT, loader.lookupPairDeviationFast(5, 10, 5));
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, loader.lookupHardDeviationFast(9, 16, 5));
 
-        // TC 3
-        assertEquals("S", devs[3].get("2").get("12"));
-        assertEquals("D", devs[3].get("7").get("9"));
-
-        // TC 4 (including Ace upcard "1" and 10s split)
-        assertEquals("S", devs[4].get("10").get("15"));
-        assertEquals("split", devs[4].get("6").get("20"));
-        assertEquals("D", devs[4].get("10").get("10"));
-        assertEquals("D", devs[4].get("1").get("10"));
-
-        // TC 5
-        assertEquals("split", devs[5].get("5").get("20"));
-        assertEquals("S", devs[5].get("9").get("16"));
+        // Negative thresholds
+        assertEquals(BlackjackStrategyLoader.ACTION_HIT, loader.lookupHardDeviationFast(2, 13, -1));
+        assertEquals(BlackjackStrategyLoader.ACTION_HIT, loader.lookupHardDeviationFast(4, 12, -1));
+        assertEquals(BlackjackStrategyLoader.ACTION_HIT, loader.lookupHardDeviationFast(6, 12, -1));
+        assertEquals(BlackjackStrategyLoader.ACTION_NONE, loader.lookupHardDeviationFast(3, 13, -1));
+        assertEquals(BlackjackStrategyLoader.ACTION_HIT, loader.lookupHardDeviationFast(3, 13, -2));
+        assertEquals(BlackjackStrategyLoader.ACTION_NONE, loader.lookupHardDeviationFast(5, 12, -1));
+        assertEquals(BlackjackStrategyLoader.ACTION_HIT, loader.lookupHardDeviationFast(5, 12, -2));
     }
 
     @Test
@@ -651,8 +648,10 @@ public class BlackjackStrategyLoaderTest {
         BlackjackStrategyLoader.initialize(double10to11);
         BlackjackStrategyLoader d1011Loader = BlackjackStrategyLoader.getInstance();
         assertEquals("H", d1011Loader.getHardStrategy().get("3").get("9"), "Hard 9 vs 3 falls back to H under 10-11");
-        assertEquals("H", d1011Loader.getDeviationStrategies()[1].get("2").get("9"), "TC+1 9v2 deviation falls back to H under 10-11");
-        assertEquals("H", d1011Loader.getDeviationStrategies()[3].get("7").get("9"), "TC+3 9v7 deviation falls back to H under 10-11");
+        assertEquals(BlackjackStrategyLoader.ACTION_HIT, d1011Loader.lookupHardDeviationFast(2, 9, 1),
+                "TC+1 9v2 deviation falls back to H under 10-11");
+        assertEquals(BlackjackStrategyLoader.ACTION_HIT, d1011Loader.lookupHardDeviationFast(7, 9, 3),
+                "TC+3 9v7 deviation falls back to H under 10-11");
         assertEquals("D", d1011Loader.getHardStrategy().get("6").get("10"), "Hard 10 stays D under 10-11");
     }
 

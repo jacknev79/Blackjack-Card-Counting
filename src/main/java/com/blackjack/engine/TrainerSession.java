@@ -48,6 +48,7 @@ public class TrainerSession {
 
         out.println("=== Interactive Card Counting Trainer ===");
         out.println("Counting System: " + config.countingSystem().cliName().toUpperCase(Locale.ROOT)
+                + " | Deviations: " + config.deviations().describe(config.hitSoft17())
                 + " | Shoe: " + config.shoeSize() + "D | H17: " + (config.hitSoft17() ? "on" : "off")
                 + " | DAS: " + (config.doubleAfterSplit() ? "on" : "off"));
         out.println("Commands: hit (h), stand (s), double (d), split (sp), surrender (surr), quit (q)");

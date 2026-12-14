@@ -1,0 +1,36 @@
+# ==============================================================================
+# Illustrious 18 (Hi-Lo) True Count Deviations
+# ==============================================================================
+# Syntax:
+#   <hand>v<upcard> <op><tc> : <action> [S17|H17]
+#   INS >= <tc>
+# ==============================================================================
+
+# 1. Insurance
+INS >= 3                         # Take Insurance at TC >= +3
+
+# 2-3. 16 & 15 vs 10
+16v10 >= 0    : S                # Stand Hard 16 vs 10 at TC >= 0
+15v10 >= 4    : S                # Stand Hard 15 vs 10 at TC >= +4
+
+# 4-5. Splitting 10s
+10,10v5 >= 5  : SPLIT            # Split 10,10 vs 5 at TC >= +5
+10,10v6 >= 4  : SPLIT            # Split 10,10 vs 6 at TC >= +4
+
+# 6-13. Positive-index Hard Doubles & Stands
+10v10 >= 4    : D                # Double Hard 10 vs 10 at TC >= +4
+12v3 >= 2     : S                # Stand Hard 12 vs 3 at TC >= +2
+12v2 >= 3     : S                # Stand Hard 12 vs 2 at TC >= +3
+11vA >= 1     : D [S17]          # Double Hard 11 vs A at TC >= +1 (S17)
+11vA <= -1    : H [H17]          # Hit Hard 11 vs A at TC <= -1 (H17; BS is Double)
+9v2 >= 1      : D                # Double Hard 9 vs 2 at TC >= +1
+10vA >= 4     : D                # Double Hard 10 vs A at TC >= +4
+9v7 >= 3      : D                # Double Hard 9 vs 7 at TC >= +3
+16v9 >= 5     : S                # Stand Hard 16 vs 9 at TC >= +5
+
+# 14-18. Negative-index Hard Hits (deviating from Basic Strategy Stand)
+13v2 <= -1    : H                # Hit Hard 13 vs 2 at TC <= -1
+12v4 < 0      : H                # Hit Hard 12 vs 4 at TC < 0 (TC <= -1)
+12v5 <= -2    : H                # Hit Hard 12 vs 5 at TC <= -2
+12v6 <= -1    : H                # Hit Hard 12 vs 6 at TC <= -1
+13v3 <= -2    : H                # Hit Hard 13 vs 3 at TC <= -2

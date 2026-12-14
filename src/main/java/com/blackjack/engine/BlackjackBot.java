@@ -138,6 +138,9 @@ public class BlackjackBot extends Player {
 
     @Override
     public boolean takeInsurance(int trueCount) {
+        if (bettingPolicy == CountingPolicy.INSTANCE) {
+            return strategy.shouldTakeInsuranceFast(trueCount);
+        }
         return bettingPolicy.takeInsurance(strategy.getConfig(), trueCount);
     }
 
@@ -155,7 +158,8 @@ public class BlackjackBot extends Player {
         if (hands.isEmpty()) return;
         Hand initialHand = hands.getFirst();
         if (StrategyEngine.shouldSurrender(
-                strategy, initialHand, hands.size(), dealer.upCard(), isSplittable(initialHand))) {
+                strategy, initialHand, hands.size(), dealer.upCard(),
+                dealer.getTrueCount(), isSplittable(initialHand), isCountingBot())) {
             this.winnings -= 0.5 * initialHand.getBet();
             hands.clear();
         }

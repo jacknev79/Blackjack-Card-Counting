@@ -128,7 +128,10 @@ public class LaunchSimulationTest {
         // guarantees every single game finishes with strictly negative winnings.
         GameConfig losingConfig = new GameConfig(1, 0, 95.0, 4, 4, true, false, false,
                 false, 0, false, false, false, GameConfig.DoubleRule.ANY, GameConfig.BlackjackPayout.THREE_TO_TWO,
-                0, false, GameConfig.BetSpread.DEFAULT, 0, null, 42L);
+                0, false, GameConfig.BetSpread.DEFAULT, 0, null, 42L)
+                .toBuilder()
+                .deviations(DeviationSet.NONE)
+                .build();
         BlackjackStrategyLoader.initialize(losingConfig);
 
         BlackjackStrategyLoader loader = BlackjackStrategyLoader.forConfig(losingConfig);
@@ -150,9 +153,6 @@ public class LaunchSimulationTest {
                 softMap.put(String.valueOf(other), "H");
             }
             loader.getSoftStrategy().put(up, softMap);
-        }
-        for (HashMap<String, HashMap<String, String>> devMap : loader.getDeviationStrategies()) {
-            devMap.clear();
         }
 
         String output = captureSimulationOutput(losingConfig, loader);

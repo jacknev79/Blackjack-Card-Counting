@@ -1,0 +1,12 @@
+# ==============================================================================
+# Fabulous 4 (Hi-Lo) Late Surrender Deviations
+# ==============================================================================
+# Syntax:
+#   <hand>v<upcard> <op><tc> : <SURR|NOSURR> [S17|H17]
+# ==============================================================================
+
+14v10 >= 3    : SURR             # Surrender Hard 14 vs 10 at TC >= +3
+15v10 < 0     : NOSURR           # Do not surrender Hard 15 vs 10 at TC < 0 (Hit instead)
+15v9 >= 2     : SURR             # Surrender Hard 15 vs 9 at TC >= +2
+15vA >= 2     : SURR [S17]       # Surrender Hard 15 vs A at TC >= +2 (S17)
+15vA < -1     : NOSURR [H17]     # Do not surrender Hard 15 vs A at TC <= -2 (H17; BS is SURR)

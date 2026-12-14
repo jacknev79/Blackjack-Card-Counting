@@ -24,6 +24,6 @@ public final class CountingPolicy implements BettingPolicy {
         if (config.coverRules().noInsurance()) {
             return false;
         }
-        return trueCount >= 3;
+        return config.deviations().shouldTakeInsurance(config.hitSoft17(), trueCount);
     }
 }

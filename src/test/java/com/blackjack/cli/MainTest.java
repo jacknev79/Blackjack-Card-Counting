@@ -501,4 +501,60 @@ public class MainTest {
         assertTrue(fromPreset.lateSurrender());
         assertEquals(5, fromPreset.numGames(), "CLI flag should override value from @argfile preset");
     }
+
+    @Test
+    void testCliDeviationPresetsCustomFileInlineRulesAndValidation(@org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        // 1. Default preset is illustrious18 (18 active rules)
+        GameConfig defaultCfg = Main.parseArgs(new String[]{});
+        assertEquals(18, defaultCfg.deviations().rulesFor(false).size());
+        assertEquals("illustrious18 (18 rules)", defaultCfg.deviations().describe(false));
+
+        // 2. --no-deviations disables all deviations
+        GameConfig noDevs = Main.parseArgs(new String[]{"--no-deviations", "-g", "1"});
+        assertTrue(noDevs.deviations().rulesFor(false).isEmpty());
+        assertEquals("none (0 rules)", noDevs.deviations().describe(false));
+
+        // 3. --deviations i18,fab4 + --deviations-file + repeatable --dev / --deviation overrides and :OFF removal
+        Path customDevs = tempDir.resolve("user.deviations");
+        java.nio.file.Files.writeString(customDevs,
+                "# Custom user indices\nA,8v4 >= 3 : D\n16v8 >= 7 : S\n",
+                StandardCharsets.UTF_8);
+
+        GameConfig layered = Main.parseArgs(new String[]{
+                "sim",
+                "-p", "1", "-d", "0", "-s", "2", "-g", "2",
+                "-lsurr",
+                "--deviations", "i18,fab4",
+                "--deviations-file", customDevs.toString(),
+                "--dev", "INS:4+",
+                "--deviation", "12v4:OFF",
+                "--dev", "9,9v7:3+:SPLIT"
+        });
+        // 18 (i18) + 4 (fab4 on S17) + 2 (file) + 1 (9,9v7) - 1 (12v4:OFF) = 24 active rules (INS:4+ replaced INS>=3)
+        assertEquals(24, layered.deviations().rulesFor(false).size());
+        assertFalse(layered.deviations().shouldTakeInsurance(false, 3));
+        assertTrue(layered.deviations().shouldTakeInsurance(false, 4));
+
+        // 4. End-to-end simulation prints active Deviations summary in banner
+        String output = runMainInProcess(
+                "sim", "-p", "1", "-d", "0", "-s", "2", "-g", "2", "-lsurr",
+                "--deviations", "i18,fab4",
+                "--deviations-file", customDevs.toString(),
+                "--dev", "16v8:7+:S",
+                "--seed", "42"
+        );
+        assertTrue(output.contains("Deviations: illustrious18+fab4+file:user.deviations+cli(1)"));
+        assertTrue(output.contains("All simulations have successfully completed."));
+
+        // 5. Invalid deviation preset, missing file, and malformed --dev fail fast with IllegalArgumentException / exit code 1
+        assertThrows(IllegalArgumentException.class,
+                () -> Main.parseArgs(new String[]{"--deviations", "nonexistent_preset"}));
+        assertThrows(IllegalArgumentException.class,
+                () -> Main.parseArgs(new String[]{"--deviations-file", tempDir.resolve("missing.deviations").toString()}));
+        assertThrows(IllegalArgumentException.class,
+                () -> Main.parseArgs(new String[]{"--dev", "20v6:4+:SPLIT"}));
+
+        ProcessResult badDevJvm = runMainInChildJvm("--dev", "invalid_rule_syntax", "-g", "1");
+        assertEquals(1, badDevJvm.exitCode(), "Malformed --dev flag must exit with code 1");
+    }
 }

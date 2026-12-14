@@ -38,7 +38,8 @@ public record GameConfig(
         CoverRules coverRules,
         CountingSystem countingSystem,
         Integer wongInTc,
-        Integer wongOutTc
+        Integer wongOutTc,
+        DeviationSet deviations
 ) {
     /**
      * Anti-heat / casino cover rules to disguise advantage play at the expense of EV.
@@ -330,6 +331,9 @@ public record GameConfig(
         if (countingSystem == null) {
             countingSystem = CountingSystem.HILO;
         }
+        if (deviations == null) {
+            deviations = DeviationSet.defaultSet();
+        }
     }
 
     /**
@@ -379,6 +383,7 @@ public record GameConfig(
         private CountingSystem countingSystem = CountingSystem.HILO;
         private Integer wongInTc = null;
         private Integer wongOutTc = null;
+        private DeviationSet deviations = null;
 
         private Builder() {}
 
@@ -408,6 +413,7 @@ public record GameConfig(
             this.countingSystem = c.countingSystem;
             this.wongInTc = c.wongInTc;
             this.wongOutTc = c.wongOutTc;
+            this.deviations = c.deviations;
         }
 
         public Builder numPlayers(int v) { this.numPlayers = v; return this; }
@@ -435,6 +441,7 @@ public record GameConfig(
         public Builder countingSystem(CountingSystem v) { this.countingSystem = v; return this; }
         public Builder wongInTc(Integer v) { this.wongInTc = v; return this; }
         public Builder wongOutTc(Integer v) { this.wongOutTc = v; return this; }
+        public Builder deviations(DeviationSet v) { this.deviations = v; return this; }
 
         public GameConfig build() {
             return new GameConfig(
@@ -442,7 +449,7 @@ public record GameConfig(
                     earlySurrender, lateSurrender, hitSoft17, doubleAfterSplit, maxSplits,
                     resplitAces, hitSplitAces, strictRankSplit, doubleRule, blackjackPayout,
                     burnCards, csm, betSpread, tableMax, bankroll, seed, coverRules,
-                    countingSystem, wongInTc, wongOutTc
+                    countingSystem, wongInTc, wongOutTc, deviations
             );
         }
     }
@@ -456,7 +463,7 @@ public record GameConfig(
                 earlySurrender, lateSurrender, hitSoft17,
                 false, 0, false, false, false,
                 DoubleRule.ANY, BlackjackPayout.THREE_TO_TWO, 0, false,
-                BetSpread.DEFAULT, 0, null, null, CoverRules.NONE, CountingSystem.HILO, null, null);
+                BetSpread.DEFAULT, 0, null, null, CoverRules.NONE, CountingSystem.HILO, null, null, null);
     }
 
     /** Convenience constructor with explicit casino rules and default bet spread/cover rules. */
@@ -471,7 +478,7 @@ public record GameConfig(
                 earlySurrender, lateSurrender, hitSoft17,
                 doubleAfterSplit, maxSplits, resplitAces, hitSplitAces, strictRankSplit,
                 doubleRule, blackjackPayout, burnCards, csm,
-                BetSpread.DEFAULT, 0, null, null, CoverRules.NONE, CountingSystem.HILO, null, null);
+                BetSpread.DEFAULT, 0, null, null, CoverRules.NONE, CountingSystem.HILO, null, null, null);
     }
 
     /** Convenience constructor without explicit {@link CoverRules}. */
@@ -486,7 +493,7 @@ public record GameConfig(
                 earlySurrender, lateSurrender, hitSoft17,
                 doubleAfterSplit, maxSplits, resplitAces, hitSplitAces, strictRankSplit,
                 doubleRule, blackjackPayout, burnCards, csm, betSpread, tableMax, bankroll, seed,
-                CoverRules.NONE, CountingSystem.HILO, null, null);
+                CoverRules.NONE, CountingSystem.HILO, null, null, null);
     }
 
     /** Convenience constructor without explicit counting system or Wonging thresholds. */
@@ -502,7 +509,23 @@ public record GameConfig(
                 earlySurrender, lateSurrender, hitSoft17,
                 doubleAfterSplit, maxSplits, resplitAces, hitSplitAces, strictRankSplit,
                 doubleRule, blackjackPayout, burnCards, csm, betSpread, tableMax, bankroll, seed,
-                coverRules, CountingSystem.HILO, null, null);
+                coverRules, CountingSystem.HILO, null, null, null);
+    }
+
+    /** Convenience constructor without explicit {@link DeviationSet}. */
+    public GameConfig(
+            int numPlayers, int numDummy, double deckPenetrationPct, int shoeSize, int numGames,
+            boolean earlySurrender, boolean lateSurrender, boolean hitSoft17,
+            boolean doubleAfterSplit, int maxSplits, boolean resplitAces, boolean hitSplitAces,
+            boolean strictRankSplit, DoubleRule doubleRule, BlackjackPayout blackjackPayout,
+            int burnCards, boolean csm, BetSpread betSpread, int tableMax, Double bankroll, Long seed,
+            CoverRules coverRules, CountingSystem countingSystem, Integer wongInTc, Integer wongOutTc
+    ) {
+        this(numPlayers, numDummy, deckPenetrationPct, shoeSize, numGames,
+                earlySurrender, lateSurrender, hitSoft17,
+                doubleAfterSplit, maxSplits, resplitAces, hitSplitAces, strictRankSplit,
+                doubleRule, blackjackPayout, burnCards, csm, betSpread, tableMax, bankroll, seed,
+                coverRules, countingSystem, wongInTc, wongOutTc, null);
     }
 
     public GameConfig withDeckPenetrationPct(double newPenetrationPct) {

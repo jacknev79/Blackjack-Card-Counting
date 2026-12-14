@@ -9,7 +9,7 @@ import java.util.ArrayList;
 /**
  * Unified, stateless Blackjack decision engine shared by counting bots, casual bots,
  * and the interactive trainer. Consolidates pair-splitting, surrender, soft/hard basic strategy,
- * and True Count deviation logic into a single authoritative implementation.
+ * and True Count / Running Count deviation logic into a single authoritative implementation.
  */
 public final class StrategyEngine {
 
@@ -38,8 +38,30 @@ public final class StrategyEngine {
     }
 
     /**
-     * Checks whether a two-card initial hard hand should surrender under {@code strategy}.
-     * Never surrenders soft hands, natural Blackjacks, post-split hands, or pairs scheduled to split.
+     * Evaluates whether a splittable pair of {@code pairRank} against {@code upcard} should split,
+     * accounting for pair deviations (both {@code SPLIT} and {@code NOSPLIT}) when {@code useDeviations} is enabled.
+     */
+    public static boolean shouldSplitPair(
+            BlackjackStrategyLoader strategy,
+            int upcard,
+            int pairRank,
+            int trueCount,
+            boolean useDeviations
+    ) {
+        if (useDeviations) {
+            byte pairDev = strategy.lookupPairDeviationFast(upcard, pairRank, trueCount);
+            if (pairDev == BlackjackStrategyLoader.ACTION_SPLIT) {
+                return true;
+            }
+            if (pairDev == BlackjackStrategyLoader.ACTION_DONT_SPLIT) {
+                return false;
+            }
+        }
+        return strategy.shouldSplitFast(upcard, pairRank);
+    }
+
+    /**
+     * Checks whether a two-card initial hard hand should surrender under Basic Strategy only.
      */
     public static boolean shouldSurrender(
             BlackjackStrategyLoader strategy,
@@ -48,13 +70,39 @@ public final class StrategyEngine {
             int upcard,
             boolean isSplittable
     ) {
+        return shouldSurrender(strategy, hand, numHands, upcard, 0, isSplittable, false);
+    }
+
+    /**
+     * Checks whether a two-card initial hard hand should surrender under {@code strategy},
+     * optionally applying True Count surrender deviations (such as the Fabulous 4) and pair-split deviations.
+     * Never surrenders soft hands, natural Blackjacks, post-split hands, or pairs scheduled to split.
+     */
+    public static boolean shouldSurrender(
+            BlackjackStrategyLoader strategy,
+            Hand hand,
+            int numHands,
+            int upcard,
+            int trueCount,
+            boolean isSplittable,
+            boolean useDeviations
+    ) {
         if (hand == null || numHands != 1 || hand.getHand().size() != 2
                 || hand.isFromSplit() || hand.getScore() >= 21 || hand.isSoft()) {
             return false;
         }
         if (isSplittable && hand.getCard() != null
-                && strategy.shouldSplitFast(upcard, hand.getCard().getRank())) {
+                && shouldSplitPair(strategy, upcard, hand.getCard().getRank(), trueCount, useDeviations)) {
             return false;
+        }
+        if (useDeviations) {
+            byte surrDev = strategy.lookupSurrenderDeviationFast(upcard, hand.getScore(), trueCount);
+            if (surrDev == BlackjackStrategyLoader.SURR_DEV_SURRENDER) {
+                return true;
+            }
+            if (surrDev == BlackjackStrategyLoader.SURR_DEV_DONT_SURRENDER) {
+                return false;
+            }
         }
         return strategy.shouldSurrenderFast(upcard, hand.getScore());
     }
@@ -75,13 +123,10 @@ public final class StrategyEngine {
     ) {
         int score = hand.getScore();
 
-        // 1. Pair splitting (with optional True Count split deviations like 10,10 vs 5/6)
-        if (canSplit && hand.getCard() != null) {
-            boolean devSplit = useDeviations
-                    && strategy.lookupDeviationFast(upcard, score, trueCount) == BlackjackStrategyLoader.ACTION_SPLIT;
-            if (devSplit || strategy.shouldSplitFast(upcard, hand.getCard().getRank())) {
-                return BlackjackStrategyLoader.ACTION_SPLIT;
-            }
+        // 1. Pair splitting (with optional True Count pair deviations like 10,10 vs 5/6 or NOSPLIT)
+        if (canSplit && hand.getCard() != null
+                && shouldSplitPair(strategy, upcard, hand.getCard().getRank(), trueCount, useDeviations)) {
+            return BlackjackStrategyLoader.ACTION_SPLIT;
         }
 
         // 2. Soft or Hard strategy
@@ -91,14 +136,16 @@ public final class StrategyEngine {
             if (nonAce == 1) {
                 action = BlackjackStrategyLoader.ACTION_HIT;
             } else if (nonAce >= 2 && nonAce <= 9) {
-                action = strategy.lookupSoftFast(upcard, nonAce);
+                if (useDeviations) {
+                    action = strategy.lookupSoftDeviationFast(upcard, nonAce, trueCount);
+                }
+                if (action == BlackjackStrategyLoader.ACTION_NONE) {
+                    action = strategy.lookupSoftFast(upcard, nonAce);
+                }
             }
         } else {
             if (useDeviations) {
-                action = strategy.lookupDeviationFast(upcard, score, trueCount);
-                if (action == BlackjackStrategyLoader.ACTION_SPLIT) {
-                    action = BlackjackStrategyLoader.ACTION_STAND;
-                }
+                action = strategy.lookupHardDeviationFast(upcard, score, trueCount);
             }
             if (action == BlackjackStrategyLoader.ACTION_NONE) {
                 action = strategy.lookupHardFast(upcard, score);
@@ -115,7 +162,7 @@ public final class StrategyEngine {
     /**
      * Recommends the optimal human-readable action ({@code "SURR"}, {@code "SPLIT"}, {@code "H"},
      * {@code "S"}, or {@code "D"}) for the interactive trainer, accounting for surrender rules,
-     * split rules, doubling restrictions, and True Count deviations.
+     * split rules, doubling restrictions, and configured True Count deviations.
      */
     public static String recommendOptimalMove(
             BlackjackStrategyLoader strategy,
@@ -138,7 +185,7 @@ public final class StrategyEngine {
                 && cardsLeft >= 2;
 
         if ((config.earlySurrender() || config.lateSurrender())
-                && shouldSurrender(strategy, hand, numHands, upcard, canSplit)) {
+                && shouldSurrender(strategy, hand, numHands, upcard, trueCount, canSplit, true)) {
             return "SURR";
         }
 

@@ -503,15 +503,15 @@ public class BlackjackBotTest {
     }
 
     @Test
-    void testNegativeTrueCountDeviationsHitAcrossAllTCZeroIndexPlays() {
-        // Plays that Stand at TC >= 0 via TC 0 index table, and Hit when TC < 0:
-        // 16v10, 13v2, 13v3, 12v5, 12v6
+    void testNegativeTrueCountDeviationsHitAcrossCanonicalIllustrious18Thresholds() {
+        // Canonical Schlesinger Hi-Lo I18 negative thresholds:
+        // {c1, c2, upcard, hitCard, standMinTc, hitMaxTc}
         int[][] cases = {
-                {10, 6, 10, 3}, // 16 vs 10, draws 3 -> 19
-                {10, 3, 2, 6},  // 13 vs 2, draws 6 -> 19
-                {10, 3, 3, 6},  // 13 vs 3, draws 6 -> 19
-                {10, 2, 5, 7},  // 12 vs 5, draws 7 -> 19
-                {10, 2, 6, 7}   // 12 vs 6, draws 7 -> 19
+                {10, 6, 10, 3,  0, -1}, // 16 vs 10: Stand at TC >= 0, Hit at TC <= -1
+                {10, 3,  2, 6,  0, -1}, // 13 vs 2:  Stand at TC >= 0, Hit at TC <= -1
+                {10, 3,  3, 6, -1, -2}, // 13 vs 3:  Stand at TC >= -1, Hit at TC <= -2
+                {10, 2,  5, 7, -1, -2}, // 12 vs 5:  Stand at TC >= -1, Hit at TC <= -2
+                {10, 2,  6, 7,  0, -1}  // 12 vs 6:  Stand at TC >= 0, Hit at TC <= -1
         };
 
         for (int[] c : cases) {
@@ -519,25 +519,42 @@ public class BlackjackBotTest {
             String c2 = String.valueOf(c[1]);
             String up = String.valueOf(c[2]);
             String hitCard = String.valueOf(c[3]);
+            int standTc = c[4];
+            int hitTc = c[5];
             String label = (c[0] + c[1]) + " vs " + up;
 
-            // At TC == 0: Stand
+            // At standTc: Stand
             bot.finishRound();
             bot.addHand(new Hand(new Card('H', c1), new Card('D', c2), 25));
             dealer.hand = new Hand(new Card('S', up), new Card('C', "10"), 0);
-            prepareExactOneDeckWithTrueCount(dealer, 0, new Card('C', hitCard));
+            prepareExactOneDeckWithTrueCount(dealer, standTc, new Card('C', hitCard));
             bot.play(dealer);
-            assertEquals(2, bot.getHands().getFirst().getHand().size(), label + " should Stand at TC 0");
+            assertEquals(2, bot.getHands().getFirst().getHand().size(), label + " should Stand at TC " + standTc);
 
-            // At TC < 0 (-1): Hit
+            // At hitTc: Hit
             bot.finishRound();
             bot.addHand(new Hand(new Card('H', c1), new Card('D', c2), 25));
             dealer.hand = new Hand(new Card('S', up), new Card('C', "10"), 0);
-            prepareExactOneDeckWithTrueCount(dealer, -1, new Card('C', hitCard));
+            prepareExactOneDeckWithTrueCount(dealer, hitTc, new Card('C', hitCard));
             bot.play(dealer);
-            assertEquals(3, bot.getHands().getFirst().getHand().size(), label + " must Hit at TC < 0");
+            assertEquals(3, bot.getHands().getFirst().getHand().size(), label + " must Hit at TC " + hitTc);
             assertEquals(19, bot.getHands().getFirst().getScore());
         }
+
+        // H17 rule-scoped 11 vs A: Double at TC 0 (Basic Strategy), Hit at TC <= -1
+        bot.finishRound();
+        bot.addHand(new Hand(new Card('H', "6"), new Card('D', "5"), 100));
+        dealer.hand = new Hand(new Card('S', "A"), new Card('C', "7"), 0);
+        prepareExactOneDeckWithTrueCount(dealer, 0, new Card('C', "9"));
+        bot.play(dealer);
+        assertEquals(200, bot.getHands().getFirst().getBet(), "On H17 at TC 0, 11 vs A should Double");
+
+        bot.finishRound();
+        bot.addHand(new Hand(new Card('H', "6"), new Card('D', "5"), 100));
+        prepareExactOneDeckWithTrueCount(dealer, -1, new Card('C', "9"));
+        bot.play(dealer);
+        assertEquals(100, bot.getHands().getFirst().getBet(), "On H17 at TC -1, 11 vs A must deviate to Hit");
+        assertEquals(20, bot.getHands().getFirst().getScore());
     }
 
     // =========================================================================

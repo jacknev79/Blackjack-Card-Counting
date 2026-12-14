@@ -1,18 +1,24 @@
 package com.blackjack.strategy;
 
+import com.blackjack.config.DeviationRule;
+import com.blackjack.config.DeviationRule.DeviationAction;
+import com.blackjack.config.DeviationRule.HandCategory;
 import com.blackjack.config.GameConfig;
 
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
 /**
- * Loads Basic Strategy, surrender rules, and True Count deviations from classpath
- * {@code .properties} files, applies rule-dependent overlays ({@code S17/H17}, surrender,
- * {@code DAS/NDAS}, {@code --double-on}, and {@code --no-split-tens}), and compiles
+ * Loads Basic Strategy and surrender rules from classpath {@code .properties} files,
+ * resolves True Count / Running Count deviations from {@link GameConfig#deviations()},
+ * applies rule-dependent overlays ({@code S17/H17}, surrender, {@code DAS/NDAS},
+ * {@code --double-on}, {@code --no-split-tens}, and {@code --no-insurance}), and compiles
  * L1-cache-friendly primitive lookup tables.
  * <p>
  * Prefer {@link #forConfig(GameConfig)} for dependency-injected, isolated instances
@@ -34,7 +40,7 @@ public class BlackjackStrategyLoader {
         InputStream open(String resourcePath) throws IOException;
     }
 
-    /** Primitive action code: no entry present in strategy table (fall back to failsafe). */
+    /** Primitive action code: no entry present in strategy/deviation table (fall back). */
     public static final byte ACTION_NONE = 0;
     /** Primitive action code: Hit ({@code "H"}). */
     public static final byte ACTION_HIT = 1;
@@ -44,8 +50,17 @@ public class BlackjackStrategyLoader {
     public static final byte ACTION_DOUBLE = 3;
     /** Primitive action code: Split pair ({@code "split"}). */
     public static final byte ACTION_SPLIT = 4;
-    /** Primitive action code: unrecognized non-null move string (e.g. {@code "dont_split"} or custom token). */
+    /** Primitive action code: unrecognized non-null move string (e.g. {@code "dont_split"} in basic table). */
     public static final byte ACTION_UNKNOWN = 5;
+    /** Primitive action code: explicitly suppress pair splitting via deviation ({@code "NOSPLIT"}). */
+    public static final byte ACTION_DONT_SPLIT = 6;
+
+    /** Surrender deviation code: no surrender deviation triggers (fall back to Basic Strategy surrender). */
+    public static final byte SURR_DEV_NONE = 0;
+    /** Surrender deviation code: deviate to Surrender ({@code "SURR"}). */
+    public static final byte SURR_DEV_SURRENDER = 1;
+    /** Surrender deviation code: deviate to suppress Surrender ({@code "NOSURR"}). */
+    public static final byte SURR_DEV_DONT_SURRENDER = 2;
 
     private final class TrackingMap<K, V> extends HashMap<K, V> {
         @Override
@@ -78,8 +93,51 @@ public class BlackjackStrategyLoader {
         final byte[][] softTable = new byte[11][10];
         final byte[][] splitTable = new byte[11][11];
         final boolean[][] surrenderTable = new boolean[11][22];
-        // Index 0 = negative TC (< 0), indices 1..6 = TC 0..5 (pre-cascaded for O(1) lookup)
-        final byte[][][] deviationTable = new byte[7][11][22];
+
+        final boolean hasDeviations;
+        final int minTcBound;
+        final int maxTcBound;
+        final byte[][][] hardDevTable;
+        final byte[][][] softDevTable;
+        final byte[][][] pairDevTable;
+        final byte[][][] surrenderDevTable;
+        final boolean[] insuranceTable;
+
+        FastTables(List<DeviationRule> activeDeviations) {
+            if (activeDeviations == null || activeDeviations.isEmpty()) {
+                this.hasDeviations = false;
+                this.minTcBound = 0;
+                this.maxTcBound = 0;
+                this.hardDevTable = null;
+                this.softDevTable = null;
+                this.pairDevTable = null;
+                this.surrenderDevTable = null;
+                this.insuranceTable = null;
+            } else {
+                this.hasDeviations = true;
+                int minThresh = Integer.MAX_VALUE;
+                int maxThresh = Integer.MIN_VALUE;
+                for (DeviationRule rule : activeDeviations) {
+                    if (rule.threshold() < minThresh) minThresh = rule.threshold();
+                    if (rule.threshold() > maxThresh) maxThresh = rule.threshold();
+                }
+                // Extending 1 unit past [minThresh, maxThresh] captures all <= and >= transitions exactly
+                this.minTcBound = Math.subtractExact(minThresh, 1);
+                this.maxTcBound = Math.addExact(maxThresh, 1);
+                int slots = Math.addExact(Math.subtractExact(maxTcBound, minTcBound), 1);
+
+                this.hardDevTable = new byte[slots][11][22];
+                this.softDevTable = new byte[slots][11][10];
+                this.pairDevTable = new byte[slots][11][11];
+                this.surrenderDevTable = new byte[slots][11][22];
+                this.insuranceTable = new boolean[slots];
+            }
+        }
+
+        int tcSlot(int trueCount) {
+            int clamped = Math.clamp(trueCount, minTcBound, maxTcBound);
+            return clamped - minTcBound;
+        }
     }
 
     // Legacy global singleton reference (prefer forConfig() + dependency injection)
@@ -92,24 +150,16 @@ public class BlackjackStrategyLoader {
     private HashMap<String, HashMap<String, String>> splitStrategy = new TrackingMap<>();
     private HashMap<String, HashMap<String, Boolean>> surrenderStrategy = new TrackingMap<>();
 
-    // The deviations array: Index is the True Count (0-5)
-    private final HashMap<String, HashMap<String, String>>[] deviationStrategies;
+    private List<DeviationRule> activeDeviations = List.of();
 
     // Compiled L1-cache-friendly primitive lookup tables (atomic immutable snapshot)
     private volatile boolean fastTablesDirty = true;
     private volatile FastTables fastTables;
 
-    @SuppressWarnings("unchecked")
     private BlackjackStrategyLoader(GameConfig config) {
         this.config = config;
 
-        this.deviationStrategies = new HashMap[6];
-        for (int i = 0; i < 6; i++) {
-            deviationStrategies[i] = new TrackingMap<>();
-        }
-
         loadAllStrategies();
-        initializeDeviations();
         applyRuleOverlays();
         rebuildFastTables();
     }
@@ -154,7 +204,8 @@ public class BlackjackStrategyLoader {
     }
 
     /**
-     * Safely queries whether a hand should surrender for the given dealer upcard and player total.
+     * Safely queries whether a hand should surrender for the given dealer upcard and player total
+     * under Basic Strategy.
      */
     public boolean shouldSurrender(String dealerUpcard, String playerTotal) {
         if (dealerUpcard == null || playerTotal == null) {
@@ -204,43 +255,6 @@ public class BlackjackStrategyLoader {
         }
 
         return new ParsedMoveResult(standardMove, shouldSurrender);
-    }
-
-    private void initializeDeviations() {
-        // True Count 0
-        addDev(0, "10", "16", "S");
-        addDev(0, "2", "13", "S");
-        addDev(0, "3", "13", "S");
-        addDev(0, "4", "12", "S");
-        addDev(0, "5", "12", "S");
-        addDev(0, "6", "12", "S");
-
-        // True Count 1
-        addDev(1, "1", "11", "D");
-        addDev(1, "2", "9", "D");
-
-        // True Count 2
-        addDev(2, "3", "12", "S");
-
-        // True Count 3
-        addDev(3, "2", "12", "S");
-        addDev(3, "7", "9", "D");
-
-        // True Count 4
-        addDev(4, "10", "15", "S");
-        addDev(4, "6", "20", "split");
-        addDev(4, "10", "10", "D");
-        addDev(4, "1", "10", "D");
-
-        // True Count 5
-        addDev(5, "5", "20", "split");
-        addDev(5, "9", "16", "S");
-    }
-
-    private void addDev(int tc, String dealer, String player, String move) {
-        deviationStrategies[tc].putIfAbsent(dealer, new TrackingMap<>());
-        ParsedMoveResult result = parseMove(move);
-        deviationStrategies[tc].get(dealer).put(player, result.standardMove());
     }
 
     private void loadAllStrategies() {
@@ -367,19 +381,59 @@ public class BlackjackStrategyLoader {
     private void applyRuleOverlays() {
         applyDasSplitOverlay();
         applyDoubleRuleOverlay();
-        applyCoverOverlays();
+        this.activeDeviations = buildEffectiveDeviations();
+        this.fastTablesDirty = true;
     }
 
-    private void applyCoverOverlays() {
-        if (config.coverRules().noSplitTens()) {
-            for (HashMap<String, HashMap<String, String>> tcMap : deviationStrategies) {
-                for (HashMap<String, String> upcardMap : tcMap.values()) {
-                    if ("split".equalsIgnoreCase(upcardMap.get("20"))) {
-                        upcardMap.remove("20");
+    private List<DeviationRule> buildEffectiveDeviations() {
+        List<DeviationRule> resolved = config.deviations().rulesFor(config.hitSoft17());
+        if (resolved.isEmpty()) {
+            return List.of();
+        }
+        boolean noSplitTens = config.coverRules().noSplitTens();
+        boolean noInsurance = config.coverRules().noInsurance();
+        boolean surrenderAllowed = config.earlySurrender() || config.lateSurrender();
+        GameConfig.DoubleRule doubleRule = config.doubleRule();
+
+        List<DeviationRule> adjusted = new ArrayList<>(resolved.size());
+        for (DeviationRule rule : resolved) {
+            if (noSplitTens && rule.category() == HandCategory.PAIR
+                    && rule.playerKey() == 10 && rule.action() == DeviationAction.SPLIT) {
+                continue;
+            }
+            if (noInsurance && rule.category() == HandCategory.INSURANCE
+                    && rule.action() == DeviationAction.INSURE) {
+                continue;
+            }
+            if (!surrenderAllowed && rule.category() == HandCategory.SURRENDER) {
+                continue;
+            }
+            if (doubleRule != GameConfig.DoubleRule.ANY && rule.action() == DeviationAction.DOUBLE) {
+                if (rule.category() == HandCategory.SOFT) {
+                    // Soft doubles are disallowed under 9-11 and 10-11: Ds (>=18) stands, Dh (<=17) hits
+                    DeviationAction fallback = rule.playerKey() >= 7 ? DeviationAction.STAND : DeviationAction.HIT;
+                    adjusted.add(new DeviationRule(
+                            rule.category(), rule.playerKey(), rule.dealerUpcard(),
+                            rule.comparison(), rule.threshold(), fallback, rule.ruleScope()));
+                    continue;
+                } else if (rule.category() == HandCategory.HARD) {
+                    boolean permitted = switch (doubleRule) {
+                        case ANY -> true;
+                        case NINE_TO_ELEVEN -> rule.playerKey() >= 9 && rule.playerKey() <= 11;
+                        case TEN_TO_ELEVEN -> rule.playerKey() == 10 || rule.playerKey() == 11;
+                    };
+                    if (!permitted) {
+                        DeviationAction fallback = rule.playerKey() >= 18 ? DeviationAction.STAND : DeviationAction.HIT;
+                        adjusted.add(new DeviationRule(
+                                rule.category(), rule.playerKey(), rule.dealerUpcard(),
+                                rule.comparison(), rule.threshold(), fallback, rule.ruleScope()));
+                        continue;
                     }
                 }
             }
+            adjusted.add(rule);
         }
+        return List.copyOf(adjusted);
     }
 
     private void applyDasSplitOverlay() {
@@ -430,16 +484,20 @@ public class BlackjackStrategyLoader {
             }
         }
 
-        if (rule == GameConfig.DoubleRule.TEN_TO_ELEVEN) {
-            for (HashMap<String, String> upcardMap : hardStrategy.values()) {
-                if ("D".equals(upcardMap.get("9"))) {
-                    upcardMap.put("9", "H");
-                }
-            }
-            for (HashMap<String, HashMap<String, String>> tcMap : deviationStrategies) {
-                for (HashMap<String, String> upcardMap : tcMap.values()) {
-                    if ("D".equals(upcardMap.get("9"))) {
-                        upcardMap.put("9", "H");
+        for (HashMap<String, String> upcardMap : hardStrategy.values()) {
+            for (String scoreKey : upcardMap.keySet()) {
+                if ("D".equals(upcardMap.get(scoreKey))) {
+                    int scoreVal;
+                    try {
+                        scoreVal = Integer.parseInt(scoreKey);
+                    } catch (NumberFormatException e) {
+                        continue;
+                    }
+                    boolean permitted = (rule == GameConfig.DoubleRule.NINE_TO_ELEVEN)
+                            ? (scoreVal >= 9 && scoreVal <= 11)
+                            : (scoreVal == 10 || scoreVal == 11);
+                    if (!permitted) {
+                        upcardMap.put(scoreKey, scoreVal >= 18 ? "S" : "H");
                     }
                 }
             }
@@ -451,7 +509,14 @@ public class BlackjackStrategyLoader {
     public HashMap<String, HashMap<String, String>> getSoftStrategy() { return softStrategy; }
     public HashMap<String, HashMap<String, String>> getSplitStrategy() { return splitStrategy; }
     public HashMap<String, HashMap<String, Boolean>> getSurrenderStrategy() { return surrenderStrategy; }
-    public HashMap<String, HashMap<String, String>>[] getDeviationStrategies() { return deviationStrategies; }
+
+    /**
+     * Returns the immutable list of effective {@link DeviationRule}s active for this loader's
+     * {@link GameConfig} after applying {@code S17/H17}, cover, surrender, and double-restriction overlays.
+     */
+    public List<DeviationRule> getActiveDeviations() {
+        return activeDeviations;
+    }
 
     private static byte encodeAction(String move) {
         if (move == null) return ACTION_NONE;
@@ -460,6 +525,17 @@ public class BlackjackStrategyLoader {
             case "S" -> ACTION_STAND;
             case "D" -> ACTION_DOUBLE;
             default -> "split".equalsIgnoreCase(move) ? ACTION_SPLIT : ACTION_UNKNOWN;
+        };
+    }
+
+    private static byte encodeDeviationAction(DeviationAction action) {
+        return switch (action) {
+            case HIT -> ACTION_HIT;
+            case STAND -> ACTION_STAND;
+            case DOUBLE -> ACTION_DOUBLE;
+            case SPLIT -> ACTION_SPLIT;
+            case DONT_SPLIT -> ACTION_DONT_SPLIT;
+            default -> ACTION_NONE;
         };
     }
 
@@ -485,7 +561,7 @@ public class BlackjackStrategyLoader {
         if (!fastTablesDirty && this.fastTables != null) {
             return this.fastTables;
         }
-        FastTables t = new FastTables();
+        FastTables t = new FastTables(this.activeDeviations);
 
         for (int u = 1; u <= 10; u++) {
             String upKey = String.valueOf(u);
@@ -518,34 +594,33 @@ public class BlackjackStrategyLoader {
                     t.surrenderTable[u][score] = (v != null && v);
                 }
             }
+        }
 
-            HashMap<String, String> tc0Map = deviationStrategies[0].get(upKey);
-            if (tc0Map != null) {
-                for (int score = 0; score <= 21; score++) {
-                    if ("S".equals(tc0Map.get(String.valueOf(score)))) {
-                        t.deviationTable[0][u][score] = ACTION_HIT;
+        if (t.hasDeviations) {
+            int slots = t.maxTcBound - t.minTcBound + 1;
+            for (int slot = 0; slot < slots; slot++) {
+                int tc = t.minTcBound + slot;
+                for (DeviationRule dev : this.activeDeviations) {
+                    if (!dev.matchesCount(tc)) {
+                        continue;
                     }
-                }
-            }
-
-            for (int tc = 0; tc < deviationStrategies.length; tc++) {
-                for (int score = 0; score <= 21; score++) {
-                    String scoreKey = String.valueOf(score);
-                    byte resolved = ACTION_NONE;
-                    for (int j = tc; j >= 0; j--) {
-                        HashMap<String, String> dMap = deviationStrategies[j].get(upKey);
-                        if (dMap != null) {
-                            String move = dMap.get(scoreKey);
-                            if (move != null) {
-                                resolved = encodeAction(move);
-                                break;
-                            }
-                        }
+                    switch (dev.category()) {
+                        case HARD -> t.hardDevTable[slot][dev.dealerUpcard()][dev.playerKey()] =
+                                encodeDeviationAction(dev.action());
+                        case SOFT -> t.softDevTable[slot][dev.dealerUpcard()][dev.playerKey()] =
+                                encodeDeviationAction(dev.action());
+                        case PAIR -> t.pairDevTable[slot][dev.dealerUpcard()][dev.playerKey()] =
+                                encodeDeviationAction(dev.action());
+                        case SURRENDER -> t.surrenderDevTable[slot][dev.dealerUpcard()][dev.playerKey()] =
+                                (dev.action() == DeviationAction.SURRENDER)
+                                        ? SURR_DEV_SURRENDER
+                                        : SURR_DEV_DONT_SURRENDER;
+                        case INSURANCE -> t.insuranceTable[slot] = (dev.action() == DeviationAction.INSURE);
                     }
-                    t.deviationTable[tc + 1][u][score] = resolved;
                 }
             }
         }
+
         this.fastTables = t;
         this.fastTablesDirty = false;
         return t;
@@ -571,9 +646,37 @@ public class BlackjackStrategyLoader {
         return getFastTables().surrenderTable[dealerUpcard][hardScore];
     }
 
-    public byte lookupDeviationFast(int dealerUpcard, int score, int trueCount) {
-        if (dealerUpcard < 1 || dealerUpcard > 10 || score < 0 || score > 21) return ACTION_NONE;
-        int tcIdx = (trueCount < 0) ? 0 : Math.min(trueCount, 5) + 1;
-        return getFastTables().deviationTable[tcIdx][dealerUpcard][score];
+    public byte lookupHardDeviationFast(int dealerUpcard, int hardScore, int trueCount) {
+        if (dealerUpcard < 1 || dealerUpcard > 10 || hardScore < 0 || hardScore > 21) return ACTION_NONE;
+        FastTables t = getFastTables();
+        if (!t.hasDeviations) return ACTION_NONE;
+        return t.hardDevTable[t.tcSlot(trueCount)][dealerUpcard][hardScore];
+    }
+
+    public byte lookupSoftDeviationFast(int dealerUpcard, int nonAceTotal, int trueCount) {
+        if (dealerUpcard < 1 || dealerUpcard > 10 || nonAceTotal < 0 || nonAceTotal > 9) return ACTION_NONE;
+        FastTables t = getFastTables();
+        if (!t.hasDeviations) return ACTION_NONE;
+        return t.softDevTable[t.tcSlot(trueCount)][dealerUpcard][nonAceTotal];
+    }
+
+    public byte lookupPairDeviationFast(int dealerUpcard, int pairRank, int trueCount) {
+        if (dealerUpcard < 1 || dealerUpcard > 10 || pairRank < 1 || pairRank > 10) return ACTION_NONE;
+        FastTables t = getFastTables();
+        if (!t.hasDeviations) return ACTION_NONE;
+        return t.pairDevTable[t.tcSlot(trueCount)][dealerUpcard][pairRank];
+    }
+
+    public byte lookupSurrenderDeviationFast(int dealerUpcard, int hardScore, int trueCount) {
+        if (dealerUpcard < 1 || dealerUpcard > 10 || hardScore < 0 || hardScore > 21) return SURR_DEV_NONE;
+        FastTables t = getFastTables();
+        if (!t.hasDeviations) return SURR_DEV_NONE;
+        return t.surrenderDevTable[t.tcSlot(trueCount)][dealerUpcard][hardScore];
+    }
+
+    public boolean shouldTakeInsuranceFast(int trueCount) {
+        FastTables t = getFastTables();
+        if (!t.hasDeviations) return false;
+        return t.insuranceTable[t.tcSlot(trueCount)];
     }
 }
