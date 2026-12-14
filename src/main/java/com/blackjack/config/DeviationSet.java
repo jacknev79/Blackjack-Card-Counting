@@ -1,7 +1,6 @@
 package com.blackjack.config;
 
 import com.blackjack.config.DeviationParser.Directive;
-import com.blackjack.config.DeviationRule.Comparison;
 import com.blackjack.config.DeviationRule.DeviationAction;
 import com.blackjack.config.DeviationRule.HandCategory;
 
@@ -13,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 /**
  * Immutable, layered collection of True Count / Running Count {@link DeviationRule}s.
@@ -32,8 +32,7 @@ public final class DeviationSet {
     private record RuleSlotKey(
             HandCategory category,
             int playerKey,
-            int dealerUpcard,
-            Comparison comparison
+            int dealerUpcard
     ) {}
 
     private final List<Directive> directives;
@@ -175,6 +174,28 @@ public final class DeviationSet {
     }
 
     /**
+     * Layers persistent user-added deviations from {@code store} on top of this (standard) set.
+     * Where any clash occurs between standard deviations and user deviations on the same
+     * {@code (category, playerKey, dealerUpcard)}, the user deviation replaces the standard deviation.
+     *
+     * @param store user deviation store (must not be {@code null})
+     * @return new immutable {@link DeviationSet} with user deviations layered on top, or {@code this} if the store is empty
+     */
+    public DeviationSet withUserStore(UserDeviationStore store) {
+        Objects.requireNonNull(store, "UserDeviationStore must not be null");
+        List<Directive> userDirectives = store.loadDirectives();
+        if (userDirectives.isEmpty()) {
+            return this;
+        }
+        List<Directive> combined = new ArrayList<>(this.directives.size() + userDirectives.size());
+        combined.addAll(this.directives);
+        combined.addAll(userDirectives);
+        String suffix = "user(" + userDirectives.size() + ")";
+        String nextDesc = "none".equals(this.description) ? suffix : this.description + "+" + suffix;
+        return new DeviationSet(combined, nextDesc);
+    }
+
+    /**
      * Layers inline CLI rule specifications (additions, threshold overrides, or {@code :OFF} removals)
      * on top of this set.
      *
@@ -255,10 +276,9 @@ public final class DeviationSet {
                 RuleSlotKey key = new RuleSlotKey(
                         rule.category(),
                         rule.playerKey(),
-                        rule.dealerUpcard(),
-                        rule.comparison()
+                        rule.dealerUpcard()
                 );
-                // Re-insert so overridden rule moves to the end (highest precedence on overlap)
+                // Re-insert so user/CLI override replaces any clashing standard deviation on (category, hand, upcard)
                 resolved.remove(key);
                 resolved.put(key, rule);
             } else if (directive instanceof Directive.RemoveRule rem) {

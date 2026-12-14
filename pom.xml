@@ -52,6 +52,11 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.6.0</version>
+                <configuration>
+                    <systemPropertyVariables>
+                        <blackjack.userDeviationsFile>${project.build.directory}/test-user-deviations/user-deviations.deviations</blackjack.userDeviationsFile>
+                    </systemPropertyVariables>
+                </configuration>
             </plugin>
 
             <!-- Builds the modular JAR (target/BlackjackSim-1.0.jar) with Main-Class in MANIFEST.MF -->

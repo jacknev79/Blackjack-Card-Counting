@@ -557,4 +557,89 @@ public class MainTest {
         ProcessResult badDevJvm = runMainInChildJvm("--dev", "invalid_rule_syntax", "-g", "1");
         assertEquals(1, badDevJvm.exitCode(), "Malformed --dev flag must exit with code 1");
     }
+
+    @Test
+    void testPersistentUserDeviationsSubcommandsClashOverrideAndClear(@org.junit.jupiter.api.io.TempDir Path tempDir) {
+        Path userFile = tempDir.resolve("my-user.deviations");
+
+        // 1. Add persistent user deviations via `deviations add` (separate file from standard presets)
+        ByteArrayOutputStream addBuf = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(addBuf, true, StandardCharsets.UTF_8));
+        assertEquals(0, Main.execute("deviations", "add",
+                "--user-deviations-file", userFile.toString(),
+                "16v10:2+:S", "16v8:7+:S", "INS:4+"));
+        assertTrue(java.nio.file.Files.exists(userFile));
+        assertTrue(addBuf.toString(StandardCharsets.UTF_8).contains("Saved 3 user deviation(s)"));
+
+        // 2. List saved user deviations via `deviations list`
+        ByteArrayOutputStream listBuf = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(listBuf, true, StandardCharsets.UTF_8));
+        assertEquals(0, Main.execute("deviations", "list", "--user-deviations-file", userFile.toString()));
+        String listOut = listBuf.toString(StandardCharsets.UTF_8);
+        assertTrue(listOut.contains("16v10>=2:S"));
+        assertTrue(listOut.contains("16v8>=7:S"));
+        assertTrue(listOut.contains("INS>=4"));
+
+        // 3. Subsequent `sim` automatically loads standard i18 + user file, with user winning on clashes
+        GameConfig withUser = Main.parseArgs(new String[]{
+                "sim", "--user-deviations-file", userFile.toString(), "-g", "1"
+        });
+        assertTrue(withUser.deviations().description().contains("illustrious18+user(3)"));
+        BlackjackStrategyLoader withUserLoader = BlackjackStrategyLoader.forConfig(withUser);
+        assertEquals(BlackjackStrategyLoader.ACTION_NONE, withUserLoader.lookupHardDeviationFast(10, 16, 0),
+                "User 16v10>=2:S must override clashing standard 16v10>=0:S");
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, withUserLoader.lookupHardDeviationFast(10, 16, 2));
+        assertFalse(withUserLoader.shouldTakeInsuranceFast(3), "User INS>=4 must override standard INS>=3");
+        assertTrue(withUserLoader.shouldTakeInsuranceFast(4));
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, withUserLoader.lookupHardDeviationFast(8, 16, 7));
+
+        // 4. --ignore-user-deviations skips user file for that run without deleting it
+        GameConfig ignored = Main.parseArgs(new String[]{
+                "sim", "--user-deviations-file", userFile.toString(), "--ignore-user-deviations", "-g", "1"
+        });
+        assertEquals("illustrious18 (18 rules)", ignored.deviations().describe(false));
+        assertTrue(java.nio.file.Files.exists(userFile));
+
+        // 5. `deviations remove` removes a single user rule, restoring standard 16v10 while keeping others
+        assertEquals(0, Main.execute("deviations", "remove",
+                "--user-deviations-file", userFile.toString(), "16v10"));
+        GameConfig afterRemove = Main.parseArgs(new String[]{
+                "sim", "--user-deviations-file", userFile.toString(), "-g", "1"
+        });
+        BlackjackStrategyLoader afterRemoveLoader = BlackjackStrategyLoader.forConfig(afterRemove);
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, afterRemoveLoader.lookupHardDeviationFast(10, 16, 0));
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, afterRemoveLoader.lookupHardDeviationFast(8, 16, 7));
+
+        // 6. `deviations clear` deletes user file without touching standard deviations
+        ByteArrayOutputStream clearBuf = new ByteArrayOutputStream();
+        System.setOut(new PrintStream(clearBuf, true, StandardCharsets.UTF_8));
+        assertEquals(0, Main.execute("deviations", "clear", "--user-deviations-file", userFile.toString()));
+        assertTrue(clearBuf.toString(StandardCharsets.UTF_8).contains("Standard deviations are untouched"));
+        assertFalse(java.nio.file.Files.exists(userFile));
+
+        GameConfig afterClear = Main.parseArgs(new String[]{
+                "sim", "--user-deviations-file", userFile.toString(), "-g", "1"
+        });
+        assertEquals("illustrious18 (18 rules)", afterClear.deviations().describe(false));
+        BlackjackStrategyLoader afterClearLoader = BlackjackStrategyLoader.forConfig(afterClear);
+        assertTrue(afterClearLoader.shouldTakeInsuranceFast(3));
+        assertEquals(BlackjackStrategyLoader.ACTION_NONE, afterClearLoader.lookupHardDeviationFast(8, 16, 7));
+
+        // 7. Inline --add-deviation and --clear-user-deviations flags on `sim`
+        GameConfig addedInline = Main.parseArgs(new String[]{
+                "sim", "--user-deviations-file", userFile.toString(),
+                "--add-deviation", "A,8v4:3+:D", "-g", "1"
+        });
+        assertTrue(java.nio.file.Files.exists(userFile));
+        assertEquals(BlackjackStrategyLoader.ACTION_DOUBLE,
+                BlackjackStrategyLoader.forConfig(addedInline).lookupSoftDeviationFast(4, 8, 3));
+
+        GameConfig clearedInline = Main.parseArgs(new String[]{
+                "sim", "--user-deviations-file", userFile.toString(),
+                "--clear-user-deviations", "-g", "1"
+        });
+        assertFalse(java.nio.file.Files.exists(userFile));
+        assertEquals(BlackjackStrategyLoader.ACTION_NONE,
+                BlackjackStrategyLoader.forConfig(clearedInline).lookupSoftDeviationFast(4, 8, 3));
+    }
 }

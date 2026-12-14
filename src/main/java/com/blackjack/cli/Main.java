@@ -3,6 +3,7 @@ package com.blackjack.cli;
 import com.blackjack.config.CountingSystem;
 import com.blackjack.config.DeviationSet;
 import com.blackjack.config.GameConfig;
+import com.blackjack.config.UserDeviationStore;
 import com.blackjack.engine.Game;
 import com.blackjack.engine.LaunchSimulation;
 import com.blackjack.engine.TrainerSession;
@@ -12,6 +13,7 @@ import picocli.CommandLine.ITypeConverter;
 import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 import picocli.CommandLine.ParameterException;
+import picocli.CommandLine.Parameters;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -37,7 +39,8 @@ import java.util.concurrent.Callable;
         subcommands = {
                 Main.SimCommand.class,
                 Main.SweepCommand.class,
-                Main.TrainCommand.class
+                Main.TrainCommand.class,
+                Main.DeviationsCommand.class
         }
 )
 public final class Main implements Callable<Integer> {
@@ -249,7 +252,25 @@ public final class Main implements Callable<Integer> {
                 cb.noDropAfterWin
         );
 
-        DeviationSet deviations = DeviationSet.fromPresets(cb.deviationsPreset);
+        UserDeviationStore userStore = (cb.userDeviationsFile != null)
+                ? new UserDeviationStore(cb.userDeviationsFile)
+                : UserDeviationStore.atDefaultPath();
+        if (cb.clearUserDeviations) {
+            userStore.clear();
+        }
+        if (cb.persistentDeviationsToAdd != null && !cb.persistentDeviationsToAdd.isEmpty()) {
+            userStore.addSpecs(cb.persistentDeviationsToAdd);
+        }
+
+        DeviationSet deviations;
+        if (cb.disableAllDeviations) {
+            deviations = DeviationSet.NONE;
+        } else {
+            deviations = DeviationSet.fromPresets(cb.deviationsPreset);
+            if (!cb.ignoreUserDeviations) {
+                deviations = deviations.withUserStore(userStore);
+            }
+        }
         if (cb.deviationsFile != null) {
             deviations = deviations.withFile(cb.deviationsFile);
         }
@@ -357,6 +378,159 @@ public final class Main implements Callable<Integer> {
         @Override
         public Integer call() {
             return executeOptions(toCliOptions());
+        }
+    }
+
+    @Command(
+            name = "deviations",
+            mixinStandardHelpOptions = true,
+            description = "Manage persistent user-added deviations stored separately from standard presets.",
+            exitCodeOnInvalidInput = 1,
+            exitCodeOnExecutionException = 1,
+            subcommands = {
+                    DeviationsCommand.AddCommand.class,
+                    DeviationsCommand.ListCommand.class,
+                    DeviationsCommand.RemoveCommand.class,
+                    DeviationsCommand.ClearCommand.class
+            }
+    )
+    static final class DeviationsCommand implements Callable<Integer> {
+        @Option(names = "--user-deviations-file",
+                description = "Path to the persistent user-added deviations file (default: ~/.blackjack/user-deviations.deviations).")
+        private Path userDeviationsFile;
+
+        private UserDeviationStore resolveStore(Path localOverride) {
+            Path target = (localOverride != null) ? localOverride : userDeviationsFile;
+            return (target != null) ? new UserDeviationStore(target) : UserDeviationStore.atDefaultPath();
+        }
+
+        @Override
+        public Integer call() {
+            return listEntries(resolveStore(null));
+        }
+
+        private static int listEntries(UserDeviationStore store) {
+            List<String> entries = store.listCanonicalEntries();
+            if (entries.isEmpty()) {
+                System.out.println("No user-added deviations saved (" + store.getStoragePath() + "). Standard deviations remain active.");
+                return 0;
+            }
+            System.out.println("User-added deviations (" + store.getStoragePath() + "):");
+            for (String entry : entries) {
+                System.out.println("  " + entry);
+            }
+            return 0;
+        }
+
+        @Command(
+                name = "add",
+                mixinStandardHelpOptions = true,
+                description = "Add or override one or more persistent user deviations (overrides clashing standard deviations).",
+                exitCodeOnInvalidInput = 1,
+                exitCodeOnExecutionException = 1
+        )
+        static final class AddCommand implements Callable<Integer> {
+            @CommandLine.ParentCommand
+            private DeviationsCommand parent;
+
+            @Option(names = "--user-deviations-file",
+                    description = "Path to the persistent user-added deviations file.")
+            private Path userDeviationsFile;
+
+            @Parameters(arity = "1..*", paramLabel = "<rule>",
+                    description = "One or more deviation rules to save (e.g. '16v8:7+:S', '16v10>=2:S', '12v4:OFF').")
+            private List<String> rules;
+
+            @Override
+            public Integer call() {
+                UserDeviationStore store = parent.resolveStore(userDeviationsFile);
+                List<String> saved = store.addSpecs(rules);
+                System.out.println("Saved " + saved.size() + " user deviation(s) to: " + store.getStoragePath());
+                for (String entry : saved) {
+                    System.out.println("  " + entry);
+                }
+                return 0;
+            }
+        }
+
+        @Command(
+                name = "list",
+                mixinStandardHelpOptions = true,
+                description = "List all currently saved user-added deviations.",
+                exitCodeOnInvalidInput = 1,
+                exitCodeOnExecutionException = 1
+        )
+        static final class ListCommand implements Callable<Integer> {
+            @CommandLine.ParentCommand
+            private DeviationsCommand parent;
+
+            @Option(names = "--user-deviations-file",
+                    description = "Path to the persistent user-added deviations file.")
+            private Path userDeviationsFile;
+
+            @Override
+            public Integer call() {
+                return listEntries(parent.resolveStore(userDeviationsFile));
+            }
+        }
+
+        @Command(
+                name = "remove",
+                mixinStandardHelpOptions = true,
+                description = "Remove specific hand matchups from user-added deviations, reverting them to standard deviations.",
+                exitCodeOnInvalidInput = 1,
+                exitCodeOnExecutionException = 1
+        )
+        static final class RemoveCommand implements Callable<Integer> {
+            @CommandLine.ParentCommand
+            private DeviationsCommand parent;
+
+            @Option(names = "--user-deviations-file",
+                    description = "Path to the persistent user-added deviations file.")
+            private Path userDeviationsFile;
+
+            @Parameters(arity = "1..*", paramLabel = "<matchup>",
+                    description = "Hand matchups to remove from user deviations (e.g. '16v10', 'A,8v4', 'INS').")
+            private List<String> targets;
+
+            @Override
+            public Integer call() {
+                UserDeviationStore store = parent.resolveStore(userDeviationsFile);
+                int removed = store.removeTargets(targets);
+                System.out.println("Removed " + removed + " user deviation(s) from: " + store.getStoragePath()
+                        + ". Standard deviations are untouched.");
+                return 0;
+            }
+        }
+
+        @Command(
+                name = "clear",
+                mixinStandardHelpOptions = true,
+                description = "Clear all user-added deviations without touching built-in standard deviations.",
+                exitCodeOnInvalidInput = 1,
+                exitCodeOnExecutionException = 1
+        )
+        static final class ClearCommand implements Callable<Integer> {
+            @CommandLine.ParentCommand
+            private DeviationsCommand parent;
+
+            @Option(names = "--user-deviations-file",
+                    description = "Path to the persistent user-added deviations file.")
+            private Path userDeviationsFile;
+
+            @Override
+            public Integer call() {
+                UserDeviationStore store = parent.resolveStore(userDeviationsFile);
+                boolean cleared = store.clear();
+                if (cleared) {
+                    System.out.println("Cleared all user-added deviations (" + store.getStoragePath()
+                            + "). Standard deviations are untouched.");
+                } else {
+                    System.out.println("No user-added deviations to clear (" + store.getStoragePath()
+                            + "). Standard deviations are untouched.");
+                }
+                return 0;
+            }
         }
     }
 
@@ -543,11 +717,13 @@ public final class Main implements Callable<Integer> {
         private boolean noDropAfterWin = false;
 
         private String deviationsPreset = "i18";
+        private boolean disableAllDeviations = false;
 
         @Option(names = "--deviations",
-                description = "Comma-separated built-in deviation presets: i18 (default), fab4, none, or custom classpath preset.")
+                description = "Comma-separated built-in standard deviation presets: i18 (default), fab4, none, or custom classpath preset.")
         private void setDeviationsPreset(String preset) {
             this.deviationsPreset = preset;
+            this.disableAllDeviations = false;
         }
 
         @Option(names = "--no-deviations",
@@ -555,15 +731,32 @@ public final class Main implements Callable<Integer> {
         private void setNoDeviations(boolean enabled) {
             if (enabled) {
                 this.deviationsPreset = "none";
+                this.disableAllDeviations = true;
             }
         }
 
+        @Option(names = "--user-deviations-file",
+                description = "Path to the separate persistent user-added deviations file (default: ~/.blackjack/user-deviations.deviations).")
+        private Path userDeviationsFile;
+
+        @Option(names = "--add-deviation",
+                description = "Persistently save a user deviation rule to the user deviations file before running (repeatable).")
+        private List<String> persistentDeviationsToAdd = new ArrayList<>();
+
+        @Option(names = "--clear-user-deviations",
+                description = "Clear all saved user-added deviations before running without touching standard deviations.")
+        private boolean clearUserDeviations = false;
+
+        @Option(names = "--ignore-user-deviations",
+                description = "Ignore saved user-added deviations for this run without deleting them.")
+        private boolean ignoreUserDeviations = false;
+
         @Option(names = "--deviations-file",
-                description = "Path to a custom .deviations file layered on top of active --deviations presets.")
+                description = "Path to a one-off .deviations file layered on top of active standard and user deviations.")
         private Path deviationsFile;
 
         @Option(names = {"--deviation", "--dev"},
-                description = "Add, override, or disable (:OFF) an inline deviation rule (repeatable, e.g. '16v8:7+:S', 'A,8v4>=3:D', '12v4:OFF').")
+                description = "One-off inline deviation rule addition, override, or :OFF removal for this run (repeatable).")
         private List<String> inlineDeviations = new ArrayList<>();
     }
 

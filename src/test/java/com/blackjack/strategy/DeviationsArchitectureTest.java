@@ -10,6 +10,7 @@ import com.blackjack.config.DeviationRule.HandCategory;
 import com.blackjack.config.DeviationRule.RuleScope;
 import com.blackjack.config.DeviationSet;
 import com.blackjack.config.GameConfig;
+import com.blackjack.config.UserDeviationStore;
 import com.blackjack.engine.BlackjackBot;
 import com.blackjack.engine.Dealer;
 import com.blackjack.engine.DummyBot;
@@ -305,5 +306,88 @@ public class DeviationsArchitectureTest {
                 "Custom Hard 8 double deviation must downgrade to Hit under --double-on 10-11");
         assertEquals(BlackjackStrategyLoader.ACTION_DOUBLE, restrictedLoader.lookupHardDeviationFast(10, 10, 4),
                 "Hard 10 double deviation remains permitted under --double-on 10-11");
+    }
+
+    @Test
+    void testUserDeviationStoreSeparateStorageClashResolutionAndCleanClear(@TempDir Path tempDir) {
+        Path userFile = tempDir.resolve("separate/user-deviations.deviations");
+        UserDeviationStore store = new UserDeviationStore(userFile);
+        assertFalse(store.exists());
+        assertTrue(store.loadDirectives().isEmpty());
+
+        // 1. Add user deviations that BOTH add new plays and clash with standard Illustrious 18
+        //    (same direction threshold clash, opposite direction clash, action clash, pair clash, insurance clash)
+        store.addSpecs(List.of(
+                "16v10 >= 2 : S",        // Clashes with standard 16v10 >= 0 : S (threshold clash)
+                "12v4 >= 2 : S",         // Clashes with standard 12v4 < 0 : H (opposite direction clash!)
+                "15v10 >= 4 : D",        // Clashes with standard 15v10 >= 4 : S (action clash)
+                "10,10v6 >= 6 : SPLIT",  // Clashes with standard 10,10v6 >= 4 : SPLIT (pair clash)
+                "INS >= 4",              // Clashes with standard INS >= 3 (insurance clash)
+                "16v8 >= 7 : S"          // Brand-new user deviation not in standard i18
+        ));
+        assertTrue(store.exists(), "User deviations must be persisted in their own separate file");
+        assertEquals(6, store.listCanonicalEntries().size());
+
+        // 2. Layer user store over standard i18: user deviations must win EVERY clash
+        DeviationSet merged = DeviationSet.defaultSet().withUserStore(store);
+        GameConfig cfg = GameConfig.builder().hitSoft17(false).deviations(merged).build();
+        BlackjackStrategyLoader loader = BlackjackStrategyLoader.forConfig(cfg);
+
+        // 16v10: standard >=0 replaced by user >=2
+        assertEquals(BlackjackStrategyLoader.ACTION_NONE, loader.lookupHardDeviationFast(10, 16, 0));
+        assertEquals(BlackjackStrategyLoader.ACTION_NONE, loader.lookupHardDeviationFast(10, 16, 1));
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, loader.lookupHardDeviationFast(10, 16, 2));
+
+        // 12v4: standard <0:H completely replaced by user >=2:S (must NOT hit at TC -1!)
+        assertEquals(BlackjackStrategyLoader.ACTION_NONE, loader.lookupHardDeviationFast(4, 12, -1),
+                "User deviation on 12v4 must replace clashing standard opposite-direction 12v4<0:H");
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, loader.lookupHardDeviationFast(4, 12, 2));
+
+        // 15v10: user action DOUBLE replaces standard STAND
+        assertEquals(BlackjackStrategyLoader.ACTION_DOUBLE, loader.lookupHardDeviationFast(10, 15, 4));
+
+        // 10,10v6: user threshold >=6 replaces standard >=4
+        assertEquals(BlackjackStrategyLoader.ACTION_NONE, loader.lookupPairDeviationFast(6, 10, 4));
+        assertEquals(BlackjackStrategyLoader.ACTION_SPLIT, loader.lookupPairDeviationFast(6, 10, 6));
+
+        // INS: user >=4 replaces standard >=3
+        assertFalse(loader.shouldTakeInsuranceFast(3));
+        assertTrue(loader.shouldTakeInsuranceFast(4));
+
+        // Brand-new user deviation active alongside untouched non-clashing standard deviations (e.g. 9v2>=1:D)
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, loader.lookupHardDeviationFast(8, 16, 7));
+        assertEquals(BlackjackStrategyLoader.ACTION_DOUBLE, loader.lookupHardDeviationFast(2, 9, 1));
+
+        // 3. Updating an existing user rule deduplicates in the user file (no duplicate lines)
+        store.addSpecs(List.of("16v10 >= 3 : S"));
+        assertEquals(6, store.listCanonicalEntries().size());
+        BlackjackStrategyLoader updatedLoader = BlackjackStrategyLoader.forConfig(
+                GameConfig.builder().deviations(DeviationSet.defaultSet().withUserStore(store)).build());
+        assertEquals(BlackjackStrategyLoader.ACTION_NONE, updatedLoader.lookupHardDeviationFast(10, 16, 2));
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, updatedLoader.lookupHardDeviationFast(10, 16, 3));
+
+        // 4. Removing one target reverts only that target to standard without touching other user rules
+        assertEquals(1, store.removeTargets(List.of("16v10")));
+        BlackjackStrategyLoader afterRemove = BlackjackStrategyLoader.forConfig(
+                GameConfig.builder().deviations(DeviationSet.defaultSet().withUserStore(store)).build());
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, afterRemove.lookupHardDeviationFast(10, 16, 0),
+                "Removing 16v10 from user store must restore standard 16v10>=0:S");
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, afterRemove.lookupHardDeviationFast(8, 16, 7),
+                "Other user deviations must remain intact");
+
+        // 5. Clearing all user deviations deletes the user file and leaves standard deviations 100% untouched
+        assertTrue(store.clear());
+        assertFalse(store.exists());
+        assertFalse(store.clear(), "Clearing an already empty store returns false cleanly");
+
+        BlackjackStrategyLoader restored = BlackjackStrategyLoader.forConfig(
+                GameConfig.builder().deviations(DeviationSet.defaultSet().withUserStore(store)).build());
+        assertEquals(18, restored.getActiveDeviations().size());
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, restored.lookupHardDeviationFast(10, 16, 0));
+        assertEquals(BlackjackStrategyLoader.ACTION_HIT, restored.lookupHardDeviationFast(4, 12, -1));
+        assertEquals(BlackjackStrategyLoader.ACTION_STAND, restored.lookupHardDeviationFast(10, 15, 4));
+        assertEquals(BlackjackStrategyLoader.ACTION_SPLIT, restored.lookupPairDeviationFast(6, 10, 4));
+        assertTrue(restored.shouldTakeInsuranceFast(3));
+        assertEquals(BlackjackStrategyLoader.ACTION_NONE, restored.lookupHardDeviationFast(8, 16, 7));
     }
 }
