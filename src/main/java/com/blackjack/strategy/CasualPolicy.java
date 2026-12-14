@@ -20,12 +20,22 @@ public final class CasualPolicy implements BettingPolicy {
         this.randomPlayProbability = randomPlayProbability;
     }
 
-    public RandomGenerator rng() {
+    private RandomGenerator rng() {
         return random != null ? random : ThreadLocalRandom.current();
     }
 
     public boolean shouldPlayRandomly() {
         return rng().nextDouble() < randomPlayProbability;
+    }
+
+    /**
+     * Selects a uniformly random index in {@code [0, bound)} using this policy's encapsulated RNG.
+     *
+     * @param bound positive exclusive upper bound
+     * @return random integer in {@code [0, bound)}
+     */
+    public int chooseRandomIndex(int bound) {
+        return rng().nextInt(bound);
     }
 
     @Override

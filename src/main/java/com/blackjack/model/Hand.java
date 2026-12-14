@@ -1,13 +1,19 @@
 package com.blackjack.model;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /**
  * Represents a single Blackjack hand, tracking its cards, wager, optimal score,
  * and split origin flags ({@code fromSplit} and {@code splitAces}).
+ * <p>
+ * Card mutations are restricted to {@link #hit(Card)} and {@link #replaceHoleCard(Card)}
+ * so derived score and softness invariants remain exact in {@code O(1)}.
  */
-public class Hand {
+public final class Hand {
     private final ArrayList<Card> hand = new ArrayList<>(4);
+    private final List<Card> unmodifiableHand = Collections.unmodifiableList(hand);
     private final Card card;
     private Card hole;
     private int bet;
@@ -35,9 +41,13 @@ public class Hand {
      *
      * @param card first dealt card (upcard for dealer)
      * @param hole second dealt card (hole card for dealer)
-     * @param bet  initial wager placed on this hand
+     * @param bet  initial wager placed on this hand ({@code >= 0})
+     * @throws IllegalArgumentException if {@code bet < 0}
      */
     public Hand(Card card, Card hole, int bet) {
+        if (bet < 0) {
+            throw new IllegalArgumentException("Hand bet must be >= 0");
+        }
         this.card = card;
         this.hole = hole;
         this.bet = bet;
@@ -98,6 +108,25 @@ public class Hand {
      */
     public int getScore() {
         return score;
+    }
+
+    /**
+     * Returns the number of cards currently in this hand.
+     *
+     * @return card count
+     */
+    public int size() {
+        return hand.size();
+    }
+
+    /**
+     * Returns the card at {@code index} in this hand.
+     *
+     * @param index zero-based card index
+     * @return {@link Card} at {@code index}
+     */
+    public Card getCardAt(int index) {
+        return hand.get(index);
     }
 
     /**
@@ -192,11 +221,11 @@ public class Hand {
     }
 
     /**
-     * Returns the list of all cards currently in this hand.
+     * Returns an unmodifiable view of all cards currently in this hand.
      *
-     * @return list of {@link Card}s in the hand
+     * @return unmodifiable list of {@link Card}s in the hand
      */
-    public ArrayList<Card> getHand() {
-        return hand;
+    public List<Card> getHand() {
+        return unmodifiableHand;
     }
 }

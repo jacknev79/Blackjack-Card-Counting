@@ -9,6 +9,7 @@ import com.blackjack.strategy.*;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -58,30 +59,21 @@ public class P0P1ImprovementsTest {
     void testDeckRejectsNegativeShoeSizeAndResetReusesFlyweightCards() {
         assertThrows(IllegalArgumentException.class, () -> new Deck(-1));
         Deck deck = new Deck(1, new Random(7L));
-        ArrayList<Card> backingList = deck.getDeck();
-        assertEquals(52, backingList.size());
+        List<Card> backingView = deck.getDeck();
+        assertEquals(52, backingView.size());
+        assertThrows(UnsupportedOperationException.class, backingView::clear,
+                "Deck.getDeck() must return an unmodifiable view");
 
         // Drain half the shoe and reset in-place
         for (int i = 0; i < 26; i++) {
             assertNotNull(deck.takeCard());
         }
-        assertEquals(26, deck.getDeck().size());
+        assertEquals(26, deck.size());
 
         deck.reset(2, new Random(7L));
-        assertSame(backingList, deck.getDeck(), "reset() must reuse the backing ArrayList");
-        assertEquals(104, deck.getDeck().size());
+        assertSame(backingView, deck.getDeck(), "reset() must reuse the cached unmodifiable view over the backing list");
+        assertEquals(104, deck.size());
         assertThrows(IllegalArgumentException.class, () -> deck.reset(-1, null));
-    }
-
-    @Test
-    void testStrategyLoaderStrictCategoryFailsFastOnMissingResource() {
-        GameConfig cfg = new GameConfig(1, 0, 75.0, 6, 1, false, false, false);
-        BlackjackStrategyLoader.initialize(cfg);
-        BlackjackStrategyLoader loader = BlackjackStrategyLoader.getInstance();
-
-        IllegalStateException ex = assertThrows(IllegalStateException.class,
-                () -> loader.loadCategoryStrict("missing_strategy_dir"));
-        assertTrue(ex.getMessage().contains("/missing_strategy_dir/"));
     }
 
     @Test

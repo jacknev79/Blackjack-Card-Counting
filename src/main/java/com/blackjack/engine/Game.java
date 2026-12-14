@@ -3,19 +3,20 @@ package com.blackjack.engine;
 import com.blackjack.config.GameConfig;
 import com.blackjack.model.Hand;
 
-import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 import java.util.random.RandomGenerator;
 
 /**
  * Simulates a single Blackjack shoe (or fixed-round {@code --csm} session) on a worker thread,
  * coordinating dealing, surrender, player turns, dealer play, payout resolution, and per-round statistics.
  */
-public class Game implements Runnable {
+public final class Game implements Runnable {
     /** Fixed number of rounds simulated per game when Continuous Shuffling Machine ({@code --csm}) is enabled. */
     public static final int CSM_ROUNDS_PER_GAME = 50;
 
     private final Dealer dealer;
-    private final ArrayList<BlackjackBot> players;
+    private final List<BlackjackBot> players;
     private final GameConfig config;
     private final SimulationStats stats;
     private final int gameId;
@@ -27,16 +28,18 @@ public class Game implements Runnable {
     private final int deckPenetration;
     private final int numPlayers;
 
-    public Game(int gameId, ArrayList<BlackjackBot> players, GameConfig config) {
+    public Game(int gameId, List<BlackjackBot> players, GameConfig config) {
         this(gameId, players, config, null);
     }
 
-    public Game(int gameId, ArrayList<BlackjackBot> players, GameConfig config, RandomGenerator shuffleRandom) {
+    public Game(int gameId, List<BlackjackBot> players, GameConfig config, RandomGenerator shuffleRandom) {
+        Objects.requireNonNull(players, "players must not be null");
+        Objects.requireNonNull(config, "config must not be null");
         this.gameId = gameId;
-        this.players = players;
+        this.players = List.copyOf(players);
         this.config = config;
         this.stats = new SimulationStats();
-        this.dealer = new Dealer(players, config, shuffleRandom);
+        this.dealer = new Dealer(this.players, config, shuffleRandom);
         this.totalHands = 0;
         this.totalDummyHands = 0;
         this.hoursSpentCounting = 0;
@@ -65,7 +68,7 @@ public class Game implements Runnable {
             }
 
             this.dealer.deal();
-            if (dealer.hand == null) {
+            if (dealer.getHand() == null) {
                 break;
             }
             if (dealer.hasBlackjack()) {
@@ -89,7 +92,7 @@ public class Game implements Runnable {
             this.dealer.revealHoleCard();
             int dealerScore = hasLiveHandRequiringDealerPlay()
                     ? this.dealer.play()
-                    : this.dealer.hand.getScore();
+                    : this.dealer.getHand().getScore();
 
             resolveRound(dealerScore);
 
@@ -123,18 +126,20 @@ public class Game implements Runnable {
     }
 
     private boolean shouldContinueShoe(int roundsPlayed, int minCardsForRound) {
-        if (dealer.deck.size() < minCardsForRound) {
+        if (dealer.getCardsRemaining() < minCardsForRound) {
             return false;
         }
         if (config.csm()) {
             return roundsPlayed < CSM_ROUNDS_PER_GAME;
         }
-        return dealer.deck.size() > this.deckPenetration;
+        return dealer.getCardsRemaining() > this.deckPenetration;
     }
 
     private boolean hasLiveHandRequiringDealerPlay() {
         for (Player p : players) {
-            for (Hand h : p.getHands()) {
+            int count = p.getHandCount();
+            for (int i = 0; i < count; i++) {
+                Hand h = p.getHand(i);
                 if (!isBust(h) && !p.hasBlackjack(h)) {
                     return true;
                 }
@@ -146,7 +151,7 @@ public class Game implements Runnable {
     private void recordHandsAndFinishRound() {
         for (BlackjackBot p : players) {
             if (!p.isSittingOut()) {
-                int handsPlayed = Math.max(1, p.getHands().size());
+                int handsPlayed = Math.max(1, p.getHandCount());
                 if (p.isCountingBot()) {
                     this.totalHands += handsPlayed;
                 } else {
@@ -164,9 +169,9 @@ public class Game implements Runnable {
 
         for (BlackjackBot p : players) {
             if (p.isCountingBot()) {
-                countingWinnings += p.winnings;
+                countingWinnings += p.getWinnings();
             } else {
-                nonCountingWinnings += p.winnings;
+                nonCountingWinnings += p.getWinnings();
             }
         }
         this.totalWinnings = countingWinnings;
@@ -181,30 +186,41 @@ public class Game implements Runnable {
         }
     }
 
-    private void resolveRound(int dealerScore) {
-        boolean dealerBust = isBust(this.dealer.hand);
-        boolean dealerBlackJack = dealerScore == 21 && dealer.hand.getHand().size() == 2;
+    void resolveRound(int dealerScore) {
+        Hand dealerHand = this.dealer.getHand();
+        boolean dealerBust = isBust(dealerHand);
+        boolean dealerBlackJack = dealerScore == 21 && dealerHand.size() == 2;
 
         for (Player p : players) {
-            for (Hand h : p.getHands()) {
+            int count = p.getHandCount();
+            for (int i = 0; i < count; i++) {
+                Hand h = p.getHand(i);
                 if (isBust(h)) {
-                    p.winnings -= h.getBet();
-                } else if (p.hasBlackjack(h) && h.getHand().size() == 2) {
+                    p.adjustWinnings(-h.getBet());
+                } else if (p.hasBlackjack(h) && h.size() == 2) {
                     if (dealerBlackJack) {
                         continue;
                     }
-                    p.winnings += config.blackjackPayout().multiplier() * h.getBet();
+                    p.adjustWinnings(config.blackjackPayout().multiplier() * h.getBet());
                 } else if (dealerBlackJack) {
-                    p.winnings -= h.getBet();
+                    p.adjustWinnings(-h.getBet());
                 } else if (dealerBust) {
-                    p.winnings += h.getBet();
+                    p.adjustWinnings(h.getBet());
                 } else if (h.getScore() > dealerScore) {
-                    p.winnings += h.getBet();
+                    p.adjustWinnings(h.getBet());
                 } else if (h.getScore() < dealerScore) {
-                    p.winnings -= h.getBet();
+                    p.adjustWinnings(-h.getBet());
                 }
             }
         }
+    }
+
+    Dealer getDealer() {
+        return dealer;
+    }
+
+    SimulationStats statsInternal() {
+        return stats;
     }
 
     public int getId() {
@@ -223,7 +239,10 @@ public class Game implements Runnable {
         return hoursSpentCounting;
     }
 
+    /**
+     * Returns a defensive copy of this game's accumulated statistics.
+     */
     public SimulationStats getStats() {
-        return stats;
+        return stats.copy();
     }
 }

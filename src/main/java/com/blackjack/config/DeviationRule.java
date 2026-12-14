@@ -60,17 +60,6 @@ public record DeviationRule(
             return operator;
         }
 
-        public boolean matches(int count) {
-            return switch (this) {
-                case AT_OR_ABOVE -> count >= thresholdFallback();
-                case AT_OR_BELOW -> count <= thresholdFallback();
-            };
-        }
-
-        private int thresholdFallback() {
-            throw new UnsupportedOperationException("Use matches(count, threshold)");
-        }
-
         public boolean matches(int count, int threshold) {
             return switch (this) {
                 case AT_OR_ABOVE -> count >= threshold;

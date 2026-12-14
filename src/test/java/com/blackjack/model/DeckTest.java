@@ -1,14 +1,7 @@
 package com.blackjack.model;
 
-import com.blackjack.cli.*;
-import com.blackjack.config.*;
-import com.blackjack.engine.*;
-import com.blackjack.model.*;
-import com.blackjack.strategy.*;
-
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -28,7 +21,7 @@ public class DeckTest {
 
     private void assertShoeComposition(int shoeSize) {
         Deck deck = new Deck(shoeSize);
-        ArrayList<Card> cards = deck.getDeck();
+        List<Card> cards = deck.getDeck();
 
         assertEquals(52 * shoeSize, cards.size(),
                 "Shoe size " + shoeSize + " should contain " + (52 * shoeSize) + " cards");
@@ -40,7 +33,7 @@ public class DeckTest {
         for (Card c : cards) {
             assertNotNull(c);
             suitCounts.merge(c.getSuit(), 1, Integer::sum);
-            rankCounts.merge(c.rank, 1, Integer::sum);
+            rankCounts.merge(c.getRankLabel(), 1, Integer::sum);
             cardCounts.merge(c, 1, Integer::sum);
         }
 
@@ -88,21 +81,19 @@ public class DeckTest {
         for (int i = snapshot.size() - 1; i >= 0; i--) {
             Card drawn = deck.takeCard();
             assertEquals(snapshot.get(i), drawn, "takeCard() must remove and return the last card (LIFO)");
-            assertEquals(i, deck.getDeck().size(), "Deck size should decrement by 1 after each draw");
+            assertEquals(i, deck.size(), "Deck size should decrement by 1 after each draw");
         }
 
-        assertTrue(deck.getDeck().isEmpty());
+        assertTrue(deck.isEmpty());
         assertNull(deck.takeCard(), "takeCard() on an empty deck must return null");
         assertNull(deck.takeCard(), "Repeated takeCard() calls on an empty deck must remain null");
     }
 
     @Test
     void testCustomStackedDeckTakeCardOrder() {
-        Deck deck = new Deck(0);
         Card first = new Card('C', "2");
         Card second = new Card('H', "A");
-        deck.getDeck().add(first);
-        deck.getDeck().add(second);
+        Deck deck = Deck.ofCards(List.of(first, second));
 
         assertEquals(second, deck.takeCard());
         assertEquals(first, deck.takeCard());
@@ -110,7 +101,7 @@ public class DeckTest {
     }
 
     @Test
-    void testShuffleProducesNonSortedOrderWhilePreservingCards() throws Exception {
+    void testShuffleProducesNonSortedOrderWhilePreservingCards() {
         List<Card> canonicalOrder = new ArrayList<>();
         for (int i = 0; i < 6; i++) {
             for (char suit : EXPECTED_SUITS) {
@@ -124,32 +115,30 @@ public class DeckTest {
         assertNotEquals(canonicalOrder, sixDeckShoe.getDeck(),
                 "Newly constructed 6-deck shoe should be shuffled out of canonical creation order");
 
-        // Also test private shuffle() directly via reflection on a 1-deck ordered list
-        Deck singleDeck = new Deck(0);
+        // Package-private shuffle() tested directly without reflection
         List<Card> ordered52 = canonicalOrder.subList(0, 52);
-        singleDeck.getDeck().addAll(ordered52);
+        Deck singleDeck = Deck.ofCards(ordered52);
+        singleDeck.shuffle();
 
-        Method shuffleMethod = Deck.class.getDeclaredMethod("shuffle");
-        shuffleMethod.setAccessible(true);
-        shuffleMethod.invoke(singleDeck);
-
-        assertEquals(52, singleDeck.getDeck().size());
-        assertEquals(new HashSet<>(ordered52), new HashSet<Card>(singleDeck.getDeck()),
+        assertEquals(52, singleDeck.size());
+        assertEquals(new HashSet<>(ordered52), new HashSet<>(singleDeck.getDeck()),
                 "Shuffling must preserve all 52 unique cards");
         assertNotEquals(ordered52, singleDeck.getDeck(),
                 "Shuffling 52 ordered cards should produce a non-sorted permutation");
     }
 
     @Test
-    void testGetDeckAndToString() {
+    void testGetDeckIsUnmodifiableAndToString() {
         Deck emptyDeck = new Deck(0);
         assertNotNull(emptyDeck.getDeck());
         assertEquals("[]", emptyDeck.toString());
+        assertThrows(UnsupportedOperationException.class, () -> emptyDeck.getDeck().add(new Card('S', "A")),
+                "getDeck() must return an unmodifiable view");
 
-        emptyDeck.getDeck().add(new Card('S', "A"));
-        emptyDeck.getDeck().add(new Card('D', "10"));
+        emptyDeck.resetWithCards(List.of(new Card('S', "A"), new Card('D', "10")));
         assertEquals("[AS, 10D]", emptyDeck.toString());
-        assertSame(emptyDeck.deck, emptyDeck.getDeck(), "getDeck() should expose the backing list");
+        assertThrows(UnsupportedOperationException.class, () -> emptyDeck.getDeck().clear(),
+                "External callers must not be able to clear the shoe via getDeck()");
 
         Set<Card> uniqueCards = new HashSet<>(new Deck(1).getDeck());
         assertEquals(52, uniqueCards.size());

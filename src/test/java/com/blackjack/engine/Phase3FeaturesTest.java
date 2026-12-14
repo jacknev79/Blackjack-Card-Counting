@@ -117,7 +117,7 @@ public class Phase3FeaturesTest {
 
         // Verify Dealer.deal skips sitting-out counter (deals 0 hands and bet 0)
         Dealer dealer = new Dealer(table, wongConfig);
-        dealer.runningCount = -10; // TC < 0 -> counter sits out
+        dealer.setRunningCount(-10); // TC < 0 -> counter sits out
         dealer.deal();
         assertEquals(0, counter.getBet());
         assertTrue(counter.getHands().isEmpty(), "Sitting-out counter must not be dealt cards");

@@ -1,16 +1,20 @@
 package com.blackjack.model;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.random.RandomGenerator;
 
 /**
  * Represents a multi-deck Blackjack shoe containing {@code shoeSize * 52} shuffled {@link Card}s.
- * Populates shoes from the immutable 52-card flyweight pool in {@link Card#STANDARD_DECK}
- * to avoid per-shoe card allocation overhead.
+ * Populates shoes from the immutable 52-card flyweight pool in {@link Card} to avoid per-shoe
+ * card allocation overhead while keeping the internal card list strongly encapsulated.
  */
-public class Deck {
-    final ArrayList<Card> deck;
+public final class Deck {
+    private final ArrayList<Card> deck;
+    private final List<Card> unmodifiableView;
 
     /**
      * Returns the string representation of all remaining cards in the shoe.
@@ -42,7 +46,16 @@ public class Deck {
         return deck.size();
     }
 
-    private void shuffle() {
+    /**
+     * Returns {@code true} if no cards remain in the shoe.
+     *
+     * @return {@code true} when empty
+     */
+    public boolean isEmpty() {
+        return deck.isEmpty();
+    }
+
+    void shuffle() {
         shuffle(null);
     }
 
@@ -77,7 +90,28 @@ public class Deck {
             throw new IllegalArgumentException("shoeSize must be >= 0");
         }
         this.deck = new ArrayList<>(shoeSize * 52);
+        this.unmodifiableView = Collections.unmodifiableList(this.deck);
         populateAndShuffle(shoeSize, random);
+    }
+
+    private Deck(List<Card> initialCards) {
+        this.deck = new ArrayList<>(initialCards.size());
+        this.unmodifiableView = Collections.unmodifiableList(this.deck);
+        for (Card c : initialCards) {
+            this.deck.add(Objects.requireNonNull(c, "Deck cards must not contain null"));
+        }
+    }
+
+    /**
+     * Creates a shoe initialized with a defensive copy of {@code cards} (without shuffling).
+     * Cards are drawn in LIFO order from the end of the list.
+     *
+     * @param cards non-null list of non-null cards
+     * @return new {@link Deck} containing a copy of {@code cards}
+     */
+    public static Deck ofCards(List<Card> cards) {
+        Objects.requireNonNull(cards, "cards must not be null");
+        return new Deck(cards);
     }
 
     /**
@@ -96,22 +130,35 @@ public class Deck {
         populateAndShuffle(shoeSize, random);
     }
 
+    /**
+     * Replaces the remaining cards in this shoe with a defensive copy of {@code cards}
+     * (rejecting {@code null} lists or {@code null} elements).
+     *
+     * @param cards replacement cards (drawn LIFO from the end of the list)
+     */
+    public void resetWithCards(List<Card> cards) {
+        Objects.requireNonNull(cards, "cards must not be null");
+        ArrayList<Card> validated = new ArrayList<>(cards.size());
+        for (Card c : cards) {
+            validated.add(Objects.requireNonNull(c, "Deck cards must not contain null"));
+        }
+        this.deck.clear();
+        this.deck.addAll(validated);
+    }
+
     private void populateAndShuffle(int shoeSize, RandomGenerator random) {
-        Card[] standard = Card.STANDARD_DECK;
         for (int i = 0; i < shoeSize; i++) {
-            for (int c = 0; c < 52; c++) {
-                deck.add(standard[c]);
-            }
+            Card.copyStandardDeckInto(deck);
         }
         shuffle(random);
     }
 
     /**
-     * Returns the mutable backing list of remaining cards in the shoe.
+     * Returns an unmodifiable view of the remaining cards in the shoe.
      *
-     * @return list of remaining {@link Card}s
+     * @return unmodifiable list of remaining {@link Card}s
      */
-    public ArrayList<Card> getDeck() {
-        return deck;
+    public List<Card> getDeck() {
+        return unmodifiableView;
     }
 }

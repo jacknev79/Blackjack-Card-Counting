@@ -9,22 +9,23 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
 /**
- * Loads Basic Strategy and surrender rules from classpath {@code .properties} files,
- * resolves True Count / Running Count deviations from {@link GameConfig#deviations()},
- * applies rule-dependent overlays ({@code S17/H17}, surrender, {@code DAS/NDAS},
- * {@code --double-on}, {@code --no-split-tens}, and {@code --no-insurance}), and compiles
- * L1-cache-friendly primitive lookup tables.
+ * Immutable strategy table container that loads Basic Strategy and surrender rules from
+ * classpath {@code .properties} files, resolves True Count / Running Count deviations from
+ * {@link GameConfig#deviations()}, applies rule-dependent overlays ({@code S17/H17}, surrender,
+ * {@code DAS/NDAS}, {@code --double-on}, {@code --no-split-tens}, and {@code --no-insurance}),
+ * and compiles L1-cache-friendly primitive lookup tables once at construction time.
  * <p>
  * Prefer {@link #forConfig(GameConfig)} for dependency-injected, isolated instances
  * (safe for concurrent multi-config runs and parallel penetration sweeps).
  */
-public class BlackjackStrategyLoader {
+public final class BlackjackStrategyLoader {
 
     /**
      * Parsed strategy entry pairing a standard move ({@code "H"}, {@code "S"}, {@code "D"},
@@ -61,32 +62,6 @@ public class BlackjackStrategyLoader {
     public static final byte SURR_DEV_SURRENDER = 1;
     /** Surrender deviation code: deviate to suppress Surrender ({@code "NOSURR"}). */
     public static final byte SURR_DEV_DONT_SURRENDER = 2;
-
-    private final class TrackingMap<K, V> extends HashMap<K, V> {
-        @Override
-        public V put(K key, V value) {
-            fastTablesDirty = true;
-            return super.put(key, value);
-        }
-
-        @Override
-        public void putAll(Map<? extends K, ? extends V> m) {
-            fastTablesDirty = true;
-            super.putAll(m);
-        }
-
-        @Override
-        public V remove(Object key) {
-            fastTablesDirty = true;
-            return super.remove(key);
-        }
-
-        @Override
-        public void clear() {
-            fastTablesDirty = true;
-            super.clear();
-        }
-    }
 
     private static final class FastTables {
         final byte[][] hardTable = new byte[11][22];
@@ -144,32 +119,59 @@ public class BlackjackStrategyLoader {
     private static volatile BlackjackStrategyLoader instance;
 
     private final GameConfig config;
-
-    private HashMap<String, HashMap<String, String>> hardStrategy = new TrackingMap<>();
-    private HashMap<String, HashMap<String, String>> softStrategy = new TrackingMap<>();
-    private HashMap<String, HashMap<String, String>> splitStrategy = new TrackingMap<>();
-    private HashMap<String, HashMap<String, Boolean>> surrenderStrategy = new TrackingMap<>();
-
-    private List<DeviationRule> activeDeviations = List.of();
-
-    // Compiled L1-cache-friendly primitive lookup tables (atomic immutable snapshot)
-    private volatile boolean fastTablesDirty = true;
-    private volatile FastTables fastTables;
+    private final Map<String, Map<String, String>> hardStrategy;
+    private final Map<String, Map<String, String>> softStrategy;
+    private final Map<String, Map<String, String>> splitStrategy;
+    private final Map<String, Map<String, Boolean>> surrenderStrategy;
+    private final List<DeviationRule> activeDeviations;
+    private final FastTables fastTables;
 
     private BlackjackStrategyLoader(GameConfig config) {
         this.config = config;
 
-        loadAllStrategies();
-        applyRuleOverlays();
-        rebuildFastTables();
+        Map<String, Map<String, Boolean>> mutableSurrender = new HashMap<>();
+        Map<String, Map<String, String>> mutableHard = loadCategoryStrict(config, "hard", mutableSurrender);
+        Map<String, Map<String, String>> mutableSoft = loadCategoryStrict(config, "soft", mutableSurrender);
+        Map<String, Map<String, String>> mutableSplit = loadCategoryStrict(config, "split", mutableSurrender);
+
+        applyDasSplitOverlay(config, mutableSplit);
+        applyDoubleRuleOverlay(config, mutableHard, mutableSoft);
+
+        this.hardStrategy = deepUnmodifiableCopy(mutableHard);
+        this.softStrategy = deepUnmodifiableCopy(mutableSoft);
+        this.splitStrategy = deepUnmodifiableCopy(mutableSplit);
+        this.surrenderStrategy = deepUnmodifiableCopy(mutableSurrender);
+        this.activeDeviations = buildEffectiveDeviations(config);
+        this.fastTables = buildFastTables(
+                this.hardStrategy, this.softStrategy, this.splitStrategy,
+                this.surrenderStrategy, this.activeDeviations);
+    }
+
+    private BlackjackStrategyLoader(
+            GameConfig config,
+            Map<String, ? extends Map<String, String>> hard,
+            Map<String, ? extends Map<String, String>> soft,
+            Map<String, ? extends Map<String, String>> split,
+            Map<String, ? extends Map<String, Boolean>> surrender,
+            List<DeviationRule> deviations
+    ) {
+        this.config = config;
+        this.hardStrategy = deepUnmodifiableCopy(hard);
+        this.softStrategy = deepUnmodifiableCopy(soft);
+        this.splitStrategy = deepUnmodifiableCopy(split);
+        this.surrenderStrategy = deepUnmodifiableCopy(surrender);
+        this.activeDeviations = List.copyOf(deviations);
+        this.fastTables = buildFastTables(
+                this.hardStrategy, this.softStrategy, this.splitStrategy,
+                this.surrenderStrategy, this.activeDeviations);
     }
 
     /**
-     * Creates a standalone, isolated {@link BlackjackStrategyLoader} for {@code config}
+     * Creates a standalone, isolated, immutable {@link BlackjackStrategyLoader} for {@code config}
      * without mutating any global static state.
      *
      * @param config active simulation configuration; must not be {@code null}
-     * @return new strategy table instance
+     * @return new immutable strategy table instance
      * @throws IllegalArgumentException if {@code config} is {@code null}
      */
     public static BlackjackStrategyLoader forConfig(GameConfig config) {
@@ -177,6 +179,26 @@ public class BlackjackStrategyLoader {
             throw new IllegalArgumentException("GameConfig must not be null.");
         }
         return new BlackjackStrategyLoader(config);
+    }
+
+    /**
+     * Returns a new immutable {@link BlackjackStrategyLoader} replacing any non-null strategy tables
+     * with defensive deep copies and recompiling the internal fast lookup tables.
+     */
+    public BlackjackStrategyLoader withTables(
+            Map<String, ? extends Map<String, String>> hardOverride,
+            Map<String, ? extends Map<String, String>> softOverride,
+            Map<String, ? extends Map<String, String>> splitOverride,
+            Map<String, ? extends Map<String, Boolean>> surrenderOverride
+    ) {
+        return new BlackjackStrategyLoader(
+                this.config,
+                hardOverride != null ? hardOverride : this.hardStrategy,
+                softOverride != null ? softOverride : this.softStrategy,
+                splitOverride != null ? splitOverride : this.splitStrategy,
+                surrenderOverride != null ? surrenderOverride : this.surrenderStrategy,
+                this.activeDeviations
+        );
     }
 
     /**
@@ -188,6 +210,13 @@ public class BlackjackStrategyLoader {
      */
     public static synchronized void initialize(GameConfig config) {
         instance = forConfig(config);
+    }
+
+    /**
+     * Package-private hook for unit tests in {@code com.blackjack.strategy} to clear the singleton without reflection.
+     */
+    static synchronized void resetSingletonForTesting() {
+        instance = null;
     }
 
     /**
@@ -211,7 +240,7 @@ public class BlackjackStrategyLoader {
         if (dealerUpcard == null || playerTotal == null) {
             return false;
         }
-        HashMap<String, Boolean> innerMap = surrenderStrategy.get(dealerUpcard);
+        Map<String, Boolean> innerMap = surrenderStrategy.get(dealerUpcard);
         if (innerMap == null) {
             return false;
         }
@@ -219,7 +248,11 @@ public class BlackjackStrategyLoader {
         return result != null && result;
     }
 
-    private ParsedMoveResult parseMove(String rawValue) {
+    ParsedMoveResult parseMove(String rawValue) {
+        return parseMove(this.config, rawValue);
+    }
+
+    private static ParsedMoveResult parseMove(GameConfig config, String rawValue) {
         if (rawValue == null) {
             return new ParsedMoveResult("", false);
         }
@@ -257,15 +290,16 @@ public class BlackjackStrategyLoader {
         return new ParsedMoveResult(standardMove, shouldSurrender);
     }
 
-    private void loadAllStrategies() {
-        this.surrenderStrategy = new TrackingMap<>();
-        this.hardStrategy = loadCategoryStrict("hard");
-        this.softStrategy = loadCategoryStrict("soft");
-        this.splitStrategy = loadCategoryStrict("split");
+    Map<String, Map<String, String>> loadCategoryStrict(String categoryName) {
+        return loadCategoryStrict(this.config, categoryName, new HashMap<>());
     }
 
-    public HashMap<String, HashMap<String, String>> loadCategoryStrict(String categoryName) {
-        HashMap<String, HashMap<String, String>> categoryMap = new TrackingMap<>();
+    private static Map<String, Map<String, String>> loadCategoryStrict(
+            GameConfig config,
+            String categoryName,
+            Map<String, Map<String, Boolean>> surrenderTarget
+    ) {
+        Map<String, Map<String, String>> categoryMap = new HashMap<>();
         String[] dealerUpcards = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
 
         for (String upcard : dealerUpcards) {
@@ -273,7 +307,7 @@ public class BlackjackStrategyLoader {
                     ? ""
                     : "/" + categoryName.trim() + "/" + upcard + ".properties";
             try {
-                HashMap<String, String> handMovesMap = loadPropertiesFromClasspathOrThrow(resourcePath, upcard);
+                Map<String, String> handMovesMap = loadPropertiesFromClasspathOrThrow(config, resourcePath, upcard, surrenderTarget);
                 categoryMap.put(upcard, handMovesMap);
             } catch (IOException e) {
                 throw new IllegalStateException("Failed to load required strategy resource: " + resourcePath, e);
@@ -282,15 +316,16 @@ public class BlackjackStrategyLoader {
         return categoryMap;
     }
 
-    HashMap<String, HashMap<String, String>> loadCategory(String categoryName) {
-        HashMap<String, HashMap<String, String>> categoryMap = new TrackingMap<>();
+    Map<String, Map<String, String>> loadCategory(String categoryName) {
+        Map<String, Map<String, String>> categoryMap = new HashMap<>();
+        Map<String, Map<String, Boolean>> scratchSurrender = new HashMap<>();
         String[] dealerUpcards = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
 
         for (String upcard : dealerUpcards) {
             String resourcePath = (categoryName == null || categoryName.isBlank())
                     ? ""
                     : "/" + categoryName.trim() + "/" + upcard + ".properties";
-            HashMap<String, String> handMovesMap = loadPropertiesFromClasspath(resourcePath, upcard);
+            Map<String, String> handMovesMap = loadProperties(resourcePath, upcard, BlackjackStrategyLoader::openResourceStream, scratchSurrender);
             categoryMap.put(upcard, handMovesMap);
         }
         return categoryMap;
@@ -307,24 +342,42 @@ public class BlackjackStrategyLoader {
         return is;
     }
 
-    HashMap<String, String> loadPropertiesFromClasspathOrThrow(String resourcePath, String dealerUpcardKey) throws IOException {
+    Map<String, String> loadPropertiesFromClasspathOrThrow(String resourcePath, String dealerUpcardKey) throws IOException {
+        return loadPropertiesFromClasspathOrThrow(this.config, resourcePath, dealerUpcardKey, new HashMap<>());
+    }
+
+    private static Map<String, String> loadPropertiesFromClasspathOrThrow(
+            GameConfig config,
+            String resourcePath,
+            String dealerUpcardKey,
+            Map<String, Map<String, Boolean>> surrenderTarget
+    ) throws IOException {
         try (InputStream is = openResourceStream(resourcePath)) {
-            return loadPropertiesFromStreamOrThrow(is, resourcePath, dealerUpcardKey);
+            return loadPropertiesFromStreamOrThrow(config, is, resourcePath, dealerUpcardKey, surrenderTarget);
         }
     }
 
-    HashMap<String, String> loadPropertiesFromStreamOrThrow(InputStream is, String resourcePath, String dealerUpcardKey) throws IOException {
+    Map<String, String> loadPropertiesFromStreamOrThrow(InputStream is, String resourcePath, String dealerUpcardKey) throws IOException {
+        return loadPropertiesFromStreamOrThrow(this.config, is, resourcePath, dealerUpcardKey, new HashMap<>());
+    }
+
+    private static Map<String, String> loadPropertiesFromStreamOrThrow(
+            GameConfig config,
+            InputStream is,
+            String resourcePath,
+            String dealerUpcardKey,
+            Map<String, Map<String, Boolean>> surrenderTarget
+    ) throws IOException {
         if (is == null) {
             throw new FileNotFoundException("Strategy input stream is null for resource: " + resourcePath);
         }
 
-        HashMap<String, String> movesMap = new TrackingMap<>();
+        Map<String, String> movesMap = new HashMap<>();
         Properties properties = new Properties();
 
-        HashMap<String, Boolean> dealerSurrenderMap = null;
-        if (dealerUpcardKey != null) {
-            surrenderStrategy.putIfAbsent(dealerUpcardKey, new TrackingMap<>());
-            dealerSurrenderMap = surrenderStrategy.get(dealerUpcardKey);
+        Map<String, Boolean> dealerSurrenderMap = null;
+        if (dealerUpcardKey != null && surrenderTarget != null) {
+            dealerSurrenderMap = surrenderTarget.computeIfAbsent(dealerUpcardKey, k -> new HashMap<>());
         }
 
         properties.load(is);
@@ -339,7 +392,7 @@ public class BlackjackStrategyLoader {
                 continue;
             }
 
-            ParsedMoveResult parsedResult = parseMove(cleanValue);
+            ParsedMoveResult parsedResult = parseMove(config, cleanValue);
             movesMap.put(handScoreKey, parsedResult.standardMove());
 
             if (dealerSurrenderMap != null
@@ -350,13 +403,22 @@ public class BlackjackStrategyLoader {
         return movesMap;
     }
 
-    private HashMap<String, String> loadPropertiesFromClasspath(String resourcePath, String dealerUpcardKey) {
-        return loadProperties(resourcePath, dealerUpcardKey, BlackjackStrategyLoader::openResourceStream);
+    Map<String, String> loadPropertiesFromClasspath(
+            String resourcePath,
+            String dealerUpcardKey,
+            Map<String, Map<String, Boolean>> surrenderTarget
+    ) {
+        return loadProperties(resourcePath, dealerUpcardKey, BlackjackStrategyLoader::openResourceStream, surrenderTarget);
     }
 
-    HashMap<String, String> loadProperties(String resourcePath, String dealerUpcardKey, ResourceStreamSupplier streamSupplier) {
-        if (dealerUpcardKey != null) {
-            surrenderStrategy.putIfAbsent(dealerUpcardKey, new TrackingMap<>());
+    Map<String, String> loadProperties(
+            String resourcePath,
+            String dealerUpcardKey,
+            ResourceStreamSupplier streamSupplier,
+            Map<String, Map<String, Boolean>> surrenderTarget
+    ) {
+        if (dealerUpcardKey != null && surrenderTarget != null) {
+            surrenderTarget.computeIfAbsent(dealerUpcardKey, k -> new HashMap<>());
         }
 
         try {
@@ -367,7 +429,7 @@ public class BlackjackStrategyLoader {
                 throw new FileNotFoundException("Strategy stream supplier is null for resource: " + resourcePath);
             }
             try (InputStream is = streamSupplier.open(resourcePath)) {
-                return loadPropertiesFromStreamOrThrow(is, resourcePath, dealerUpcardKey);
+                return loadPropertiesFromStreamOrThrow(this.config, is, resourcePath, dealerUpcardKey, surrenderTarget);
             }
         } catch (FileNotFoundException e) {
             System.err.println("Strategy file not found at: " + resourcePath + " due to: " + e.getMessage());
@@ -378,14 +440,7 @@ public class BlackjackStrategyLoader {
         }
     }
 
-    private void applyRuleOverlays() {
-        applyDasSplitOverlay();
-        applyDoubleRuleOverlay();
-        this.activeDeviations = buildEffectiveDeviations();
-        this.fastTablesDirty = true;
-    }
-
-    private List<DeviationRule> buildEffectiveDeviations() {
+    private static List<DeviationRule> buildEffectiveDeviations(GameConfig config) {
         List<DeviationRule> resolved = config.deviations().rulesFor(config.hitSoft17());
         if (resolved.isEmpty()) {
             return List.of();
@@ -410,7 +465,6 @@ public class BlackjackStrategyLoader {
             }
             if (doubleRule != GameConfig.DoubleRule.ANY && rule.action() == DeviationAction.DOUBLE) {
                 if (rule.category() == HandCategory.SOFT) {
-                    // Soft doubles are disallowed under 9-11 and 10-11: Ds (>=18) stands, Dh (<=17) hits
                     DeviationAction fallback = rule.playerKey() >= 7 ? DeviationAction.STAND : DeviationAction.HIT;
                     adjusted.add(new DeviationRule(
                             rule.category(), rule.playerKey(), rule.dealerUpcard(),
@@ -436,40 +490,40 @@ public class BlackjackStrategyLoader {
         return List.copyOf(adjusted);
     }
 
-    private void applyDasSplitOverlay() {
-        if (config.doubleAfterSplit()) {
-            setSplitMove("5", "4", "split");
-            setSplitMove("6", "4", "split");
-            setSplitMove("2", "2", "split");
-            setSplitMove("3", "2", "split");
-            setSplitMove("2", "3", "split");
-            setSplitMove("3", "3", "split");
-            setSplitMove("2", "6", "split");
-        } else {
-            setSplitMove("5", "4", "dont_split");
-            setSplitMove("6", "4", "dont_split");
-            setSplitMove("2", "2", "dont_split");
-            setSplitMove("3", "2", "dont_split");
-            setSplitMove("2", "3", "dont_split");
-            setSplitMove("3", "3", "dont_split");
-            setSplitMove("2", "6", "dont_split");
-        }
+    private static void applyDasSplitOverlay(GameConfig config, Map<String, Map<String, String>> splitStrategy) {
+        String move = config.doubleAfterSplit() ? "split" : "dont_split";
+        setSplitMove(splitStrategy, "5", "4", move);
+        setSplitMove(splitStrategy, "6", "4", move);
+        setSplitMove(splitStrategy, "2", "2", move);
+        setSplitMove(splitStrategy, "3", "2", move);
+        setSplitMove(splitStrategy, "2", "3", move);
+        setSplitMove(splitStrategy, "3", "3", move);
+        setSplitMove(splitStrategy, "2", "6", move);
     }
 
-    private void setSplitMove(String dealerUpcard, String pairRank, String move) {
-        HashMap<String, String> dealerMap = splitStrategy.get(dealerUpcard);
+    private static void setSplitMove(
+            Map<String, Map<String, String>> splitStrategy,
+            String dealerUpcard,
+            String pairRank,
+            String move
+    ) {
+        Map<String, String> dealerMap = splitStrategy.get(dealerUpcard);
         if (dealerMap != null) {
             dealerMap.put(pairRank, move);
         }
     }
 
-    private void applyDoubleRuleOverlay() {
+    private static void applyDoubleRuleOverlay(
+            GameConfig config,
+            Map<String, Map<String, String>> hardStrategy,
+            Map<String, Map<String, String>> softStrategy
+    ) {
         GameConfig.DoubleRule rule = config.doubleRule();
         if (rule == GameConfig.DoubleRule.ANY) {
             return;
         }
 
-        for (HashMap<String, String> upcardMap : softStrategy.values()) {
+        for (Map<String, String> upcardMap : softStrategy.values()) {
             for (String nonAceKey : upcardMap.keySet()) {
                 if ("D".equals(upcardMap.get(nonAceKey))) {
                     int nonAceVal;
@@ -484,7 +538,7 @@ public class BlackjackStrategyLoader {
             }
         }
 
-        for (HashMap<String, String> upcardMap : hardStrategy.values()) {
+        for (Map<String, String> upcardMap : hardStrategy.values()) {
             for (String scoreKey : upcardMap.keySet()) {
                 if ("D".equals(upcardMap.get(scoreKey))) {
                     int scoreVal;
@@ -504,11 +558,28 @@ public class BlackjackStrategyLoader {
         }
     }
 
+    private static <V> Map<String, Map<String, V>> deepUnmodifiableCopy(Map<String, ? extends Map<String, V>> source) {
+        if (source == null || source.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, Map<String, V>> outer = new HashMap<>(source.size());
+        for (Map.Entry<String, ? extends Map<String, V>> entry : source.entrySet()) {
+            if (entry.getKey() == null) continue;
+            Map<String, V> inner = entry.getValue();
+            if (inner == null || inner.isEmpty()) {
+                outer.put(entry.getKey(), Map.of());
+            } else {
+                outer.put(entry.getKey(), Collections.unmodifiableMap(new HashMap<>(inner)));
+            }
+        }
+        return Collections.unmodifiableMap(outer);
+    }
+
     public GameConfig getConfig() { return config; }
-    public HashMap<String, HashMap<String, String>> getHardStrategy() { return hardStrategy; }
-    public HashMap<String, HashMap<String, String>> getSoftStrategy() { return softStrategy; }
-    public HashMap<String, HashMap<String, String>> getSplitStrategy() { return splitStrategy; }
-    public HashMap<String, HashMap<String, Boolean>> getSurrenderStrategy() { return surrenderStrategy; }
+    public Map<String, Map<String, String>> getHardStrategy() { return hardStrategy; }
+    public Map<String, Map<String, String>> getSoftStrategy() { return softStrategy; }
+    public Map<String, Map<String, String>> getSplitStrategy() { return splitStrategy; }
+    public Map<String, Map<String, Boolean>> getSurrenderStrategy() { return surrenderStrategy; }
 
     /**
      * Returns the immutable list of effective {@link DeviationRule}s active for this loader's
@@ -549,45 +620,40 @@ public class BlackjackStrategyLoader {
         };
     }
 
-    private FastTables getFastTables() {
-        FastTables snapshot = this.fastTables;
-        if (fastTablesDirty || snapshot == null) {
-            return rebuildFastTables();
-        }
-        return snapshot;
-    }
-
-    public synchronized FastTables rebuildFastTables() {
-        if (!fastTablesDirty && this.fastTables != null) {
-            return this.fastTables;
-        }
-        FastTables t = new FastTables(this.activeDeviations);
+    private static FastTables buildFastTables(
+            Map<String, Map<String, String>> hardStrategy,
+            Map<String, Map<String, String>> softStrategy,
+            Map<String, Map<String, String>> splitStrategy,
+            Map<String, Map<String, Boolean>> surrenderStrategy,
+            List<DeviationRule> activeDeviations
+    ) {
+        FastTables t = new FastTables(activeDeviations);
 
         for (int u = 1; u <= 10; u++) {
             String upKey = String.valueOf(u);
 
-            HashMap<String, String> hMap = hardStrategy.get(upKey);
+            Map<String, String> hMap = hardStrategy.get(upKey);
             if (hMap != null) {
                 for (int score = 0; score <= 21; score++) {
                     t.hardTable[u][score] = encodeAction(hMap.get(String.valueOf(score)));
                 }
             }
 
-            HashMap<String, String> sMap = softStrategy.get(upKey);
+            Map<String, String> sMap = softStrategy.get(upKey);
             if (sMap != null) {
                 for (int nonAce = 0; nonAce <= 9; nonAce++) {
                     t.softTable[u][nonAce] = encodeAction(sMap.get(String.valueOf(nonAce)));
                 }
             }
 
-            HashMap<String, String> spMap = splitStrategy.get(upKey);
+            Map<String, String> spMap = splitStrategy.get(upKey);
             if (spMap != null) {
                 for (int rank = 1; rank <= 10; rank++) {
                     t.splitTable[u][rank] = encodeAction(spMap.get(String.valueOf(rank)));
                 }
             }
 
-            HashMap<String, Boolean> surrMap = surrenderStrategy.get(upKey);
+            Map<String, Boolean> surrMap = surrenderStrategy.get(upKey);
             if (surrMap != null) {
                 for (int score = 0; score <= 21; score++) {
                     Boolean v = surrMap.get(String.valueOf(score));
@@ -600,7 +666,7 @@ public class BlackjackStrategyLoader {
             int slots = t.maxTcBound - t.minTcBound + 1;
             for (int slot = 0; slot < slots; slot++) {
                 int tc = t.minTcBound + slot;
-                for (DeviationRule dev : this.activeDeviations) {
+                for (DeviationRule dev : activeDeviations) {
                     if (!dev.matchesCount(tc)) {
                         continue;
                     }
@@ -621,62 +687,55 @@ public class BlackjackStrategyLoader {
             }
         }
 
-        this.fastTables = t;
-        this.fastTablesDirty = false;
         return t;
     }
 
     public byte lookupHardFast(int dealerUpcard, int hardScore) {
         if (dealerUpcard < 1 || dealerUpcard > 10 || hardScore < 0 || hardScore > 21) return ACTION_NONE;
-        return getFastTables().hardTable[dealerUpcard][hardScore];
+        return fastTables.hardTable[dealerUpcard][hardScore];
     }
 
     public byte lookupSoftFast(int dealerUpcard, int nonAceTotal) {
         if (dealerUpcard < 1 || dealerUpcard > 10 || nonAceTotal < 0 || nonAceTotal > 9) return ACTION_NONE;
-        return getFastTables().softTable[dealerUpcard][nonAceTotal];
+        return fastTables.softTable[dealerUpcard][nonAceTotal];
     }
 
     public boolean shouldSplitFast(int dealerUpcard, int pairRank) {
         if (dealerUpcard < 1 || dealerUpcard > 10 || pairRank < 1 || pairRank > 10) return false;
-        return getFastTables().splitTable[dealerUpcard][pairRank] == ACTION_SPLIT;
+        return fastTables.splitTable[dealerUpcard][pairRank] == ACTION_SPLIT;
     }
 
     public boolean shouldSurrenderFast(int dealerUpcard, int hardScore) {
         if (dealerUpcard < 1 || dealerUpcard > 10 || hardScore < 0 || hardScore > 21) return false;
-        return getFastTables().surrenderTable[dealerUpcard][hardScore];
+        return fastTables.surrenderTable[dealerUpcard][hardScore];
     }
 
     public byte lookupHardDeviationFast(int dealerUpcard, int hardScore, int trueCount) {
         if (dealerUpcard < 1 || dealerUpcard > 10 || hardScore < 0 || hardScore > 21) return ACTION_NONE;
-        FastTables t = getFastTables();
-        if (!t.hasDeviations) return ACTION_NONE;
-        return t.hardDevTable[t.tcSlot(trueCount)][dealerUpcard][hardScore];
+        if (!fastTables.hasDeviations) return ACTION_NONE;
+        return fastTables.hardDevTable[fastTables.tcSlot(trueCount)][dealerUpcard][hardScore];
     }
 
     public byte lookupSoftDeviationFast(int dealerUpcard, int nonAceTotal, int trueCount) {
         if (dealerUpcard < 1 || dealerUpcard > 10 || nonAceTotal < 0 || nonAceTotal > 9) return ACTION_NONE;
-        FastTables t = getFastTables();
-        if (!t.hasDeviations) return ACTION_NONE;
-        return t.softDevTable[t.tcSlot(trueCount)][dealerUpcard][nonAceTotal];
+        if (!fastTables.hasDeviations) return ACTION_NONE;
+        return fastTables.softDevTable[fastTables.tcSlot(trueCount)][dealerUpcard][nonAceTotal];
     }
 
     public byte lookupPairDeviationFast(int dealerUpcard, int pairRank, int trueCount) {
         if (dealerUpcard < 1 || dealerUpcard > 10 || pairRank < 1 || pairRank > 10) return ACTION_NONE;
-        FastTables t = getFastTables();
-        if (!t.hasDeviations) return ACTION_NONE;
-        return t.pairDevTable[t.tcSlot(trueCount)][dealerUpcard][pairRank];
+        if (!fastTables.hasDeviations) return ACTION_NONE;
+        return fastTables.pairDevTable[fastTables.tcSlot(trueCount)][dealerUpcard][pairRank];
     }
 
     public byte lookupSurrenderDeviationFast(int dealerUpcard, int hardScore, int trueCount) {
         if (dealerUpcard < 1 || dealerUpcard > 10 || hardScore < 0 || hardScore > 21) return SURR_DEV_NONE;
-        FastTables t = getFastTables();
-        if (!t.hasDeviations) return SURR_DEV_NONE;
-        return t.surrenderDevTable[t.tcSlot(trueCount)][dealerUpcard][hardScore];
+        if (!fastTables.hasDeviations) return SURR_DEV_NONE;
+        return fastTables.surrenderDevTable[fastTables.tcSlot(trueCount)][dealerUpcard][hardScore];
     }
 
     public boolean shouldTakeInsuranceFast(int trueCount) {
-        FastTables t = getFastTables();
-        if (!t.hasDeviations) return false;
-        return t.insuranceTable[t.tcSlot(trueCount)];
+        if (!fastTables.hasDeviations) return false;
+        return fastTables.insuranceTable[fastTables.tcSlot(trueCount)];
     }
 }

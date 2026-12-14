@@ -216,36 +216,57 @@ public class DeviationsArchitectureTest {
         //    15 vs 10 suppresses surrender at TC = -1 for counting bot, while DummyBot still surrenders via Basic Strategy!
         ArrayList<BlackjackBot> seats = new ArrayList<>(List.of(counter, dummy));
         Dealer dealer = new Dealer(seats, cfg);
-        dealer.getDeck().getDeck().clear();
-        for (int i = 0; i < 52; i++) dealer.getDeck().getDeck().add(new Card('C', "8"));
+        ArrayList<Card> stacked = new ArrayList<>(56);
+        for (int i = 0; i < 52; i++) stacked.add(new Card('C', "8"));
+        // Top of shoe (drawn LIFO): three low cards (+3 RC -> TC +3 with 52 cards left), then four high cards (-4 -> RC -1 -> TC -1)
+        stacked.add(new Card('H', "10"));
+        stacked.add(new Card('S', "K"));
+        stacked.add(new Card('D', "Q"));
+        stacked.add(new Card('C', "J"));
+        stacked.add(new Card('H', "2"));
+        stacked.add(new Card('S', "3"));
+        stacked.add(new Card('D', "4"));
+        dealer.getDeck().resetWithCards(stacked);
         dealer.setHandWithUnrevealedHole(new Card('S', "10"), new Card('D', "7"));
 
-        // TC = +3 -> 14 vs 10: counter surrenders, dummy does NOT surrender
-        try {
-            var rcField = Dealer.class.getDeclaredField("runningCount");
-            rcField.setAccessible(true);
-            rcField.setInt(dealer, 3);
+        // Draw 3 low cards -> runningCount = +3, 56 cards left -> TC = +2? Wait: use 48 filler cards so 52 cards left!
+        stacked.clear();
+        for (int i = 0; i < 48; i++) stacked.add(new Card('C', "8"));
+        stacked.add(new Card('H', "10"));
+        stacked.add(new Card('S', "K"));
+        stacked.add(new Card('D', "Q"));
+        stacked.add(new Card('C', "J"));
+        stacked.add(new Card('H', "2"));
+        stacked.add(new Card('S', "3"));
+        stacked.add(new Card('D', "4"));
+        dealer.getDeck().resetWithCards(stacked);
+        // Draw 3 low cards (+1 each) -> RC = +3, 52 cards left (1.0 deck) -> TC = +3
+        dealer.takeCard();
+        dealer.takeCard();
+        dealer.takeCard();
+        assertEquals(3, dealer.getTrueCount());
 
-            counter.addHand(new Hand(new Card('H', "10"), new Card('D', "4"), 100));
-            dummy.addHand(new Hand(new Card('H', "10"), new Card('D', "4"), 100));
-            counter.checkSurrender(dealer);
-            dummy.checkSurrender(dealer);
-            assertTrue(counter.getHands().isEmpty(), "Counting bot must surrender 14 vs 10 at TC +3 (Fab 4)");
-            assertEquals(1, dummy.getHands().size(), "Casual DummyBot must NOT use Fab 4 surrender deviations");
+        counter.addHand(new Hand(new Card('H', "10"), new Card('D', "4"), 100));
+        dummy.addHand(new Hand(new Card('H', "10"), new Card('D', "4"), 100));
+        counter.checkSurrender(dealer);
+        dummy.checkSurrender(dealer);
+        assertTrue(counter.getHands().isEmpty(), "Counting bot must surrender 14 vs 10 at TC +3 (Fab 4)");
+        assertEquals(1, dummy.getHands().size(), "Casual DummyBot must NOT use Fab 4 surrender deviations");
 
-            // TC = -1 -> 15 vs 10: counter suppresses surrender (NOSURR), dummy surrenders per Basic Strategy
-            counter.finishRound();
-            dummy.finishRound();
-            rcField.setInt(dealer, -1);
-            counter.addHand(new Hand(new Card('H', "10"), new Card('D', "5"), 100));
-            dummy.addHand(new Hand(new Card('H', "10"), new Card('D', "5"), 100));
-            counter.checkSurrender(dealer);
-            dummy.checkSurrender(dealer);
-            assertEquals(1, counter.getHands().size(), "Counting bot must NOT surrender 15 vs 10 at TC -1 (Fab 4 NOSURR)");
-            assertTrue(dummy.getHands().isEmpty(), "Casual DummyBot still surrenders 15 vs 10 per Basic Strategy");
-        } catch (ReflectiveOperationException e) {
-            fail(e);
-        }
+        // Draw 4 high cards (-1 each) -> RC = -1, 48 cards left (~0.923 decks) -> TC = floor(-1 / 0.923) = -2 (< 0)
+        counter.finishRound();
+        dummy.finishRound();
+        dealer.takeCard();
+        dealer.takeCard();
+        dealer.takeCard();
+        dealer.takeCard();
+        assertTrue(dealer.getTrueCount() < 0);
+        counter.addHand(new Hand(new Card('H', "10"), new Card('D', "5"), 100));
+        dummy.addHand(new Hand(new Card('H', "10"), new Card('D', "5"), 100));
+        counter.checkSurrender(dealer);
+        dummy.checkSurrender(dealer);
+        assertEquals(1, counter.getHands().size(), "Counting bot must NOT surrender 15 vs 10 at TC < 0 (Fab 4 NOSURR)");
+        assertTrue(dummy.getHands().isEmpty(), "Casual DummyBot still surrenders 15 vs 10 per Basic Strategy");
     }
 
     @Test

@@ -28,7 +28,7 @@ public class PlayerTest {
 
     @BeforeEach
     void setUp() {
-        originalInp = Player.inp;
+        originalInp = Player.getInputScanner();
         originalOut = System.out;
         capturedOut = new ByteArrayOutputStream();
         System.setOut(new PrintStream(capturedOut, true, StandardCharsets.UTF_8));
@@ -39,19 +39,16 @@ public class PlayerTest {
 
     @AfterEach
     void tearDown() {
-        Player.inp = originalInp;
+        Player.setInputScanner(originalInp);
         System.setOut(originalOut);
     }
 
     private void provideInput(String data) {
-        Player.inp = new Scanner(new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8)));
+        Player.setInputScanner(new Scanner(new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8))));
     }
 
     private void stackDeckInDrawOrder(Card... cards) {
-        dealer.deck.getDeck().clear();
-        for (int i = cards.length - 1; i >= 0; i--) {
-            dealer.deck.getDeck().add(cards[i]);
-        }
+        dealer.stackDeck(cards);
     }
 
     @Test
@@ -149,11 +146,11 @@ public class PlayerTest {
         player.addHand(new Hand(new Card('S', "A"), new Card('H', "K"), 100));
         provideInput(""); // Must not prompt for input on natural Blackjack
 
-        int initialDeckSize = dealer.deck.getDeck().size();
+        int initialDeckSize = dealer.getCardsRemaining();
         player.play(dealer);
 
         assertEquals(0.0, player.getWinnings(), 1e-9, "play() must not pre-pay Blackjack winnings");
-        assertEquals(initialDeckSize, dealer.deck.getDeck().size(), "No cards should be drawn");
+        assertEquals(initialDeckSize, dealer.getCardsRemaining(), "No cards should be drawn");
         assertTrue(capturedOut.toString(StandardCharsets.UTF_8).contains("BlackJack! Hand wins!"));
     }
 
@@ -170,22 +167,22 @@ public class PlayerTest {
         Player standPlayer = new Player("Frank");
         standPlayer.addHand(new Hand(new Card('S', "10"), new Card('H', "6"), 50));
         provideInput("STAND\n");
-        dealer.runningCount = 0;
+        dealer.setRunningCount(0);
         standPlayer.play(dealer);
         assertEquals(16, standPlayer.getHands().getFirst().getScore());
-        assertEquals(0, dealer.runningCount);
+        assertEquals(0, dealer.getRunningCount());
 
         // 2. "hit" (low card +1) followed by "Stick"
         Player hitStickPlayer = new Player("Grace");
         hitStickPlayer.addHand(new Hand(new Card('S', "8"), new Card('H', "4"), 50)); // 12
         stackDeckInDrawOrder(new Card('D', "5")); // +1 Hi-Lo count -> score 17
-        dealer.runningCount = 0;
+        dealer.setRunningCount(0);
         provideInput("hit\nStick\n");
 
         hitStickPlayer.play(dealer);
         assertEquals(17, hitStickPlayer.getHands().getFirst().getScore());
         assertEquals(3, hitStickPlayer.getHands().getFirst().getHand().size());
-        assertEquals(1, dealer.runningCount, "Player hit via dealer.takeCard() must update runningCount");
+        assertEquals(1, dealer.getRunningCount(), "Player hit via dealer.takeCard() must update runningCount");
 
         // 3. "hit" to 21 exits loop automatically without requiring another move
         Player hitTo21Player = new Player("Hank");
@@ -219,14 +216,14 @@ public class PlayerTest {
         Player doubler = new Player("Ivy");
         doubler.addHand(new Hand(new Card('S', "6"), new Card('H', "5"), 50)); // 11
         stackDeckInDrawOrder(new Card('D', "4"), new Card('C', "5"));
-        dealer.runningCount = 0;
+        dealer.setRunningCount(0);
         provideInput("double\n"); // Loop must break after 1 card even though 11 + 4 = 15 < 21
 
         doubler.play(dealer);
         Hand doubledHand = doubler.getHands().getFirst();
         assertEquals(100, doubledHand.getBet(), "Bet must double from 50 to 100");
         assertEquals(15, doubledHand.getScore(), "Should draw exactly one card (4) and stop");
-        assertEquals(1, dealer.runningCount);
+        assertEquals(1, dealer.getRunningCount());
 
         // Rejected on 3-card hand (after a hit), then stands
         Player threeCardPlayer = new Player("Jack");
@@ -334,7 +331,7 @@ public class PlayerTest {
         // Empty deck on "hit" breaks out cleanly without NPE or infinite loop
         Player hitEmptyPlayer = new Player("Paul");
         hitEmptyPlayer.addHand(new Hand(new Card('S', "5"), new Card('H', "4"), 50));
-        dealer.deck.getDeck().clear();
+        dealer.clearDeck();
         provideInput("hit\n");
 
         assertDoesNotThrow(() -> hitEmptyPlayer.play(dealer));
@@ -343,7 +340,7 @@ public class PlayerTest {
         // Empty deck on "double" breaks out cleanly without doubling bet
         Player doubleEmptyPlayer = new Player("Quinn");
         doubleEmptyPlayer.addHand(new Hand(new Card('S', "6"), new Card('H', "5"), 50));
-        dealer.deck.getDeck().clear();
+        dealer.clearDeck();
         provideInput("double\n");
 
         assertDoesNotThrow(() -> doubleEmptyPlayer.play(dealer));

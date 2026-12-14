@@ -1,10 +1,7 @@
 package com.blackjack.strategy;
 
 import com.blackjack.config.GameConfig;
-import com.blackjack.model.Card;
 import com.blackjack.model.Hand;
-
-import java.util.ArrayList;
 
 /**
  * Unified, stateless Blackjack decision engine shared by counting bots, casual bots,
@@ -25,9 +22,9 @@ public final class StrategyEngine {
     public static int scoresExceptFirstAce(Hand hand) {
         boolean aceSkipped = false;
         int score = 0;
-        ArrayList<Card> cards = hand.getHand();
-        for (int i = 0; i < cards.size(); i++) {
-            int rank = cards.get(i).getRank();
+        int cardCount = hand.size();
+        for (int i = 0; i < cardCount; i++) {
+            int rank = hand.getCardAt(i).getRank();
             if (rank == 1 && !aceSkipped) {
                 aceSkipped = true;
                 continue;

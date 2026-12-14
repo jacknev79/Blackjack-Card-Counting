@@ -17,7 +17,7 @@ import java.util.Scanner;
  * Uses an isolated {@link BlackjackStrategyLoader#forConfig(GameConfig)} and
  * delegates optimal-play evaluation to {@link StrategyEngine}.
  */
-public class TrainerSession {
+public final class TrainerSession {
     private final GameConfig config;
     private final Scanner in;
     private final PrintStream out;
@@ -53,7 +53,7 @@ public class TrainerSession {
                 + " | DAS: " + (config.doubleAfterSplit() ? "on" : "off"));
         out.println("Commands: hit (h), stand (s), double (d), split (sp), surrender (surr), quit (q)");
 
-        while (dealer.deck.size() > cutCard && dealer.deck.size() >= 6) {
+        while (dealer.getCardsRemaining() > cutCard && dealer.getCardsRemaining() >= 6) {
             out.println();
             out.print("Enter bet (or 'q' to quit) [recommended $"
                     + config.applyTableMax(config.betSpread().betForTrueCount(dealer.getTrueCount())) + "]: ");
@@ -77,7 +77,7 @@ public class TrainerSession {
             }
 
             Card dealerUp = dealer.takeCard();
-            Card dealerHole = dealer.deck.takeCard();
+            Card dealerHole = dealer.drawUnseenCard();
             Card pCard1 = dealer.takeCard();
             Card pCard2 = dealer.takeCard();
             if (dealerUp == null || dealerHole == null || pCard1 == null || pCard2 == null) {
@@ -96,7 +96,7 @@ public class TrainerSession {
 
             if (dealerBj || userBj) {
                 dealer.revealHoleCard();
-                out.println("Dealer reveals hole card: " + dealerHole + " (Score: " + dealer.hand.getScore() + ")");
+                out.println("Dealer reveals hole card: " + dealerHole + " (Score: " + dealer.getHand().getScore() + ")");
                 if (userBj && dealerBj) {
                     out.println("Push (both Blackjack).");
                 } else if (userBj) {
@@ -116,7 +116,7 @@ public class TrainerSession {
 
             dealer.revealHoleCard();
             int dealerScore = dealer.play();
-            out.println("Dealer final hand: " + dealer.hand.getHand() + " (Score: " + dealerScore + ")");
+            out.println("Dealer final hand: " + dealer.getHand().getHand() + " (Score: " + dealerScore + ")");
 
             double roundNet = resolveTrainerHands(user, dealerScore, dealerBj);
             netWinnings += roundNet;
@@ -130,10 +130,9 @@ public class TrainerSession {
 
     private void playUserHands(Player user, Dealer dealer) {
         int upcard = dealer.upCard();
-        ArrayList<Hand> hands = user.getHands();
 
-        for (int i = 0; i < hands.size(); i++) {
-            Hand hand = hands.get(i);
+        for (int i = 0; i < user.getHandCount(); i++) {
+            Hand hand = user.getHand(i);
             while (hand.getScore() < 21) {
                 if (hand.isSplitAces() && !config.hitSplitAces()) {
                     break;
@@ -153,7 +152,7 @@ public class TrainerSession {
                 }
 
                 String optimal = StrategyEngine.recommendOptimalMove(
-                        strategy, config, hand, hands.size(), upcard, dealer.getTrueCount(), dealer.deck.size());
+                        strategy, config, hand, user.getHandCount(), upcard, dealer.getTrueCount(), dealer.getCardsRemaining());
                 totalDecisions++;
                 if (normalized.equals(optimal)) {
                     correctDecisions++;
@@ -181,16 +180,16 @@ public class TrainerSession {
                     if (drawn == null) break;
                     hand.hit(drawn);
                 } else if ("SPLIT".equals(normalized)) {
-                    if (user.canSplitPair(hand, config) && dealer.deck.size() >= 2) {
+                    if (user.canSplitPair(hand, config) && dealer.getCardsRemaining() >= 2) {
                         user.split(hand, dealer.takeCard(), dealer.takeCard());
                     } else {
                         out.println("Splitting is not permitted here.");
                     }
                 } else if ("SURR".equals(normalized)) {
                     if ((config.earlySurrender() || config.lateSurrender())
-                            && hands.size() == 1 && hand.getHand().size() == 2 && !hand.isFromSplit()) {
+                            && user.getHandCount() == 1 && hand.size() == 2 && !hand.isFromSplit()) {
                         netWinnings -= 0.5 * hand.getBet();
-                        hands.clear();
+                        user.finishRound();
                         return;
                     }
                     out.println("Surrender is not permitted here.");
@@ -250,11 +249,12 @@ public class TrainerSession {
         try {
             int guessedRc = Integer.parseInt(token);
             countQuizzes++;
-            if (guessedRc == dealer.runningCount) {
+            int actualRc = dealer.getRunningCount();
+            if (guessedRc == actualRc) {
                 correctCountQuizzes++;
-                out.println("Exact Running Count! (" + dealer.runningCount + ", TC: " + dealer.getTrueCount() + ")");
+                out.println("Exact Running Count! (" + actualRc + ", TC: " + dealer.getTrueCount() + ")");
             } else {
-                out.println("Actual Running Count: " + dealer.runningCount + " (TC: " + dealer.getTrueCount() + ")");
+                out.println("Actual Running Count: " + actualRc + " (TC: " + dealer.getTrueCount() + ")");
             }
         } catch (NumberFormatException ignored) {
             out.println("Skipped count quiz.");

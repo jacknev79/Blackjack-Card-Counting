@@ -5,7 +5,7 @@ package com.blackjack.engine;
  * risk metrics (SD, RoR, N0, SCORE, DI), and True Count bucket breakdowns for both
  * individual counting seats and the pooled table.
  */
-public class SimulationStats {
+public final class SimulationStats {
     public static final int NUM_TC_BUCKETS = 10;
     public static final double ROR_FIVE_PERCENT = 0.05;
     public static final double ROR_FULL_KELLY = Math.exp(-2.0);
@@ -186,4 +186,24 @@ public class SimulationStats {
     public long getTcBucketRounds(int bucketIndex) { return tcBucketRounds[bucketIndex]; }
     public double getTcBucketSumBet(int bucketIndex) { return tcBucketSumBet[bucketIndex]; }
     public double getTcBucketSumNet(int bucketIndex) { return tcBucketSumNet[bucketIndex]; }
+
+    /**
+     * Returns an independent deep copy of this {@link SimulationStats} accumulator.
+     */
+    public SimulationStats copy() {
+        SimulationStats clone = new SimulationStats();
+        clone.botRounds = this.botRounds;
+        clone.botSumNet = this.botSumNet;
+        clone.botMean = this.botMean;
+        clone.botM2 = this.botM2;
+        clone.botSumWagered = this.botSumWagered;
+        clone.tableRounds = this.tableRounds;
+        clone.tableSumNet = this.tableSumNet;
+        clone.tableMean = this.tableMean;
+        clone.tableM2 = this.tableM2;
+        System.arraycopy(this.tcBucketRounds, 0, clone.tcBucketRounds, 0, NUM_TC_BUCKETS);
+        System.arraycopy(this.tcBucketSumBet, 0, clone.tcBucketSumBet, 0, NUM_TC_BUCKETS);
+        System.arraycopy(this.tcBucketSumNet, 0, clone.tcBucketSumNet, 0, NUM_TC_BUCKETS);
+        return clone;
+    }
 }

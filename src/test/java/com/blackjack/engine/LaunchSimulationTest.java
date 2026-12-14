@@ -134,10 +134,14 @@ public class LaunchSimulationTest {
                 .build();
         BlackjackStrategyLoader.initialize(losingConfig);
 
-        BlackjackStrategyLoader loader = BlackjackStrategyLoader.forConfig(losingConfig);
+        BlackjackStrategyLoader baseLoader = BlackjackStrategyLoader.forConfig(losingConfig);
+        HashMap<String, HashMap<String, String>> splitTables = new HashMap<>();
+        HashMap<String, HashMap<String, Boolean>> surrTables = new HashMap<>();
+        HashMap<String, HashMap<String, String>> hardTables = new HashMap<>();
+        HashMap<String, HashMap<String, String>> softTables = new HashMap<>();
         String[] upcards = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"};
         for (String up : upcards) {
-            loader.getSplitStrategy().put(up, new HashMap<>());
+            splitTables.put(up, new HashMap<>());
 
             HashMap<String, Boolean> surrMap = new HashMap<>();
             HashMap<String, String> hardMap = new HashMap<>();
@@ -145,15 +149,16 @@ public class LaunchSimulationTest {
                 surrMap.put(String.valueOf(score), Boolean.TRUE);
                 hardMap.put(String.valueOf(score), "H");
             }
-            loader.getSurrenderStrategy().put(up, surrMap);
-            loader.getHardStrategy().put(up, hardMap);
+            surrTables.put(up, surrMap);
+            hardTables.put(up, hardMap);
 
             HashMap<String, String> softMap = new HashMap<>();
             for (int other = 2; other <= 9; other++) {
                 softMap.put(String.valueOf(other), "H");
             }
-            loader.getSoftStrategy().put(up, softMap);
+            softTables.put(up, softMap);
         }
+        BlackjackStrategyLoader loader = baseLoader.withTables(hardTables, softTables, splitTables, surrTables);
 
         String output = captureSimulationOutput(losingConfig, loader);
 

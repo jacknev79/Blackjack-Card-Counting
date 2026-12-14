@@ -5,6 +5,8 @@ import com.blackjack.model.Card;
 import com.blackjack.model.Hand;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 import java.util.Scanner;
 
@@ -14,17 +16,26 @@ import java.util.Scanner;
  */
 public class Player {
     /** Lazily-initialized console input scanner for interactive human play (not created for headless bots). */
-    protected static Scanner inp;
-    ArrayList<Hand> hands;
-    double winnings;
-    String name;
-    int bet;
+    private static Scanner inp;
+    private final ArrayList<Hand> hands;
+    private final List<Hand> unmodifiableHands;
+    private double winnings;
+    private final String name;
+    private int bet;
 
     private static Scanner scanner() {
         if (inp == null) {
             inp = new Scanner(System.in);
         }
         return inp;
+    }
+
+    static Scanner getInputScanner() {
+        return inp;
+    }
+
+    static void setInputScanner(Scanner scanner) {
+        inp = scanner;
     }
 
     @Override
@@ -40,6 +51,7 @@ public class Player {
         this.winnings = 0;
         this.name = name;
         this.hands = new ArrayList<>();
+        this.unmodifiableHands = Collections.unmodifiableList(this.hands);
     }
 
     public void play(Dealer dealer) {
@@ -53,7 +65,7 @@ public class Player {
             System.out.println("Your hand is: " + hand);
             while (hand.getScore() < 21) {
                 boolean splitAcesRestricted = hand.isSplitAces() && !config.hitSplitAces();
-                boolean canResplitThisHand = canSplitPair(hand, config) && dealer.deck.size() >= 2;
+                boolean canResplitThisHand = canSplitPair(hand, config) && dealer.getCardsRemaining() >= 2;
                 if (splitAcesRestricted && !canResplitThisHand) {
                     break;
                 }
@@ -83,7 +95,7 @@ public class Player {
     }
 
     protected boolean canDoubleHand(Hand hand, GameConfig config) {
-        if (hand == null || hand.getHand().size() != 2) return false;
+        if (hand == null || hand.size() != 2) return false;
         if (hand.isFromSplit() && !config.doubleAfterSplit()) return false;
         if (hand.isSplitAces() && !config.hitSplitAces()) return false;
         return config.doubleRule().isAllowed(hand);
@@ -102,7 +114,7 @@ public class Player {
     }
 
     protected boolean canSplitPair(Hand hand, GameConfig config) {
-        if (hand == null || hand.getHand().size() != 2) return false;
+        if (hand == null || hand.size() != 2) return false;
         if (hand.isSplitAces() && !config.resplitAces()) return false;
         return isWithinSplitLimit(config) && matchesSplitPair(hand, config);
     }
@@ -114,7 +126,7 @@ public class Player {
     }
 
     public boolean hasBlackjack(Hand hand) {
-        return hand.getScore() == 21 && hand.getHand().size() == 2 && !hand.isFromSplit();
+        return hand.getScore() == 21 && hand.size() == 2 && !hand.isFromSplit();
     }
 
     public void split(Hand hand, Card card, Card holeCard) {
@@ -130,6 +142,7 @@ public class Player {
     }
 
     public void addHand(Hand hand) {
+        Objects.requireNonNull(hand, "hand must not be null");
         this.hands.add(hand);
     }
 
@@ -145,8 +158,25 @@ public class Player {
         this.winnings += delta;
     }
 
-    public ArrayList<Hand> getHands() {
-        return hands;
+    void resetWinnings() {
+        this.winnings = 0.0;
+    }
+
+    /**
+     * Returns an unmodifiable view of this player's active hands.
+     *
+     * @return unmodifiable list of active {@link Hand}s
+     */
+    public List<Hand> getHands() {
+        return unmodifiableHands;
+    }
+
+    public int getHandCount() {
+        return hands.size();
+    }
+
+    public Hand getHand(int index) {
+        return hands.get(index);
     }
 
     public String getName() {

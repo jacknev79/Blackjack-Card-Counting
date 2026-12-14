@@ -1,19 +1,20 @@
 package com.blackjack.model;
 
+import java.util.List;
 import java.util.Objects;
 
 /**
- * Represents a single playing card with a suit and rank.
+ * Immutable representation of a single playing card with a suit and rank.
  * <p>
  * Aces are assigned a base rank value of {@code 1}; when evaluating a hand,
  * {@link Hand} promotes one Ace by {@code +10} when the total does not exceed {@code 21}.
  */
-public class Card {
+public final class Card {
     private static final char[] SUITS = {'C', 'D', 'S', 'H'};
     private static final String[] RANKS = {"A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"};
 
     /** Pre-allocated immutable flyweight instances of all 52 standard playing cards. */
-    static final Card[] STANDARD_DECK = buildStandardDeck();
+    private static final Card[] STANDARD_DECK = buildStandardDeck();
 
     private static Card[] buildStandardDeck() {
         Card[] cards = new Card[52];
@@ -26,11 +27,17 @@ public class Card {
         return cards;
     }
 
-    /** Single-character suit code ({@code 'C'}, {@code 'D'}, {@code 'S'}, or {@code 'H'}). */
-    final char suit;
-    /** Face rank string ({@code "A"}, {@code "2"}..{@code "10"}, {@code "J"}, {@code "Q"}, or {@code "K"}). */
-    final String rank;
-    /** Precomputed Blackjack point value ({@code -1} sentinel when {@code rank == null}). */
+    /**
+     * Appends all 52 immutable standard flyweight cards into {@code target} without exposing the internal array.
+     */
+    static void copyStandardDeckInto(List<Card> target) {
+        for (Card c : STANDARD_DECK) {
+            target.add(c);
+        }
+    }
+
+    private final char suit;
+    private final String rank;
     private final int rankValue;
 
     /**

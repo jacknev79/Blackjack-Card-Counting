@@ -6,32 +6,35 @@ import com.blackjack.model.Deck;
 import com.blackjack.model.Hand;
 
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 import java.util.random.RandomGenerator;
 
 /**
  * Manages the Blackjack shoe, running/true count tracking, card dealing,
  * early/late surrender triggers, insurance resolution, and dealer drawing rules ({@code S17}/{@code H17}).
  */
-public class Dealer {
-    Deck deck;
-    Hand hand;
-    ArrayList<BlackjackBot> players;
-    final GameConfig config;
+public final class Dealer {
+    private final Deck deck;
+    private Hand hand;
+    private final List<BlackjackBot> players;
+    private final GameConfig config;
     private final RandomGenerator shuffleRandom;
-    int shoeSize;
-    int runningCount;
-    boolean h17;
-
-    boolean earlySurrender;
-    boolean lateSurrender;
+    private final int shoeSize;
+    private int runningCount;
+    private final boolean h17;
+    private final boolean earlySurrender;
+    private final boolean lateSurrender;
     private boolean holeCardCounted;
 
-    public Dealer(ArrayList<BlackjackBot> players, GameConfig config) {
+    public Dealer(List<BlackjackBot> players, GameConfig config) {
         this(players, config, null);
     }
 
-    public Dealer(ArrayList<BlackjackBot> players, GameConfig config, RandomGenerator shuffleRandom) {
-        this.players = players;
+    public Dealer(List<BlackjackBot> players, GameConfig config, RandomGenerator shuffleRandom) {
+        Objects.requireNonNull(players, "players must not be null");
+        Objects.requireNonNull(config, "config must not be null");
+        this.players = List.copyOf(players);
         this.config = config;
         this.shuffleRandom = shuffleRandom;
         this.shoeSize = config.shoeSize();
@@ -66,12 +69,55 @@ public class Dealer {
         this.holeCardCounted = false;
     }
 
+    void setHand(Hand hand) {
+        this.hand = hand;
+    }
+
+    void setRunningCount(int runningCount) {
+        this.runningCount = runningCount;
+    }
+
+    void clearDeck() {
+        this.deck.resetWithCards(List.of());
+    }
+
+    void setDeckCards(List<Card> cards) {
+        this.deck.resetWithCards(cards);
+    }
+
+    void stackDeck(Card... cardsInDrawOrder) {
+        ArrayList<Card> reversed = new ArrayList<>(cardsInDrawOrder.length);
+        for (int i = cardsInDrawOrder.length - 1; i >= 0; i--) {
+            reversed.add(cardsInDrawOrder[i]);
+        }
+        this.deck.resetWithCards(reversed);
+    }
+
+    void stackDeckWithFiller(int fillerCount, Card fillerCard, Card... topCardsInDrawOrder) {
+        ArrayList<Card> cards = new ArrayList<>(fillerCount + topCardsInDrawOrder.length);
+        for (int i = 0; i < fillerCount; i++) {
+            cards.add(fillerCard);
+        }
+        for (int i = topCardsInDrawOrder.length - 1; i >= 0; i--) {
+            cards.add(topCardsInDrawOrder[i]);
+        }
+        this.deck.resetWithCards(cards);
+    }
+
     public GameConfig getConfig() {
         return config;
     }
 
     public Deck getDeck() {
         return deck;
+    }
+
+    public int getCardsRemaining() {
+        return deck.size();
+    }
+
+    public Card drawUnseenCard() {
+        return deck.takeCard();
     }
 
     public Hand getHand() {
@@ -125,7 +171,7 @@ public class Dealer {
             ArrayList<BlackjackBot> insured = new ArrayList<>();
             int insuranceTrueCount = getTrueCount();
             for (BlackjackBot player : this.players) {
-                if (player.getHands().isEmpty()) {
+                if (player.getHandCount() == 0) {
                     continue;
                 }
                 if (player.takeInsurance(insuranceTrueCount)) {
@@ -134,11 +180,11 @@ public class Dealer {
             }
             if (!hasBlackjack() && !insured.isEmpty()) {
                 for (BlackjackBot player : insured) {
-                    player.winnings -= 0.5 * player.getBet();
+                    player.adjustWinnings(-0.5 * player.getBet());
                 }
             } else if (hasBlackjack() && !insured.isEmpty()) {
                 for (BlackjackBot player : insured) {
-                    player.winnings += player.getBet();
+                    player.adjustWinnings(player.getBet());
                 }
             }
         }
@@ -178,7 +224,7 @@ public class Dealer {
     }
 
     boolean hasBlackjack() {
-        return this.hand != null && this.hand.getScore() == 21 && this.hand.getHand().size() == 2;
+        return this.hand != null && this.hand.getScore() == 21 && this.hand.size() == 2;
     }
 
     public Card takeCard() {
@@ -200,7 +246,12 @@ public class Dealer {
         return this.hand != null && this.hand.isSoft();
     }
 
-    public ArrayList<BlackjackBot> getPlayers() {
+    /**
+     * Returns an unmodifiable view of the players seated at this table.
+     *
+     * @return unmodifiable list of {@link BlackjackBot}s
+     */
+    public List<BlackjackBot> getPlayers() {
         return players;
     }
 

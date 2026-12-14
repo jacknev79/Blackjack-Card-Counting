@@ -76,14 +76,18 @@ public class HandTest {
     }
 
     @Test
-    void testHitNullCardIsNoOpAndNullElementInHandListIsIgnored() {
+    void testHitNullCardIsNoOpAndHandViewIsUnmodifiable() {
         Hand hand = new Hand(new Card('S', "6"), new Card('H', "5"), 50);
         hand.hit(null);
         assertEquals(2, hand.getHand().size());
         assertEquals(11, hand.getScore());
 
-        // Defensive tolerance if a null entry exists inside the backing list (6 + 5 + A = Hard 12)
-        hand.getHand().add(null);
+        assertThrows(UnsupportedOperationException.class, () -> hand.getHand().add(new Card('D', "A")),
+                "getHand() must return an unmodifiable view to protect cached score invariants");
+        assertThrows(UnsupportedOperationException.class, () -> hand.getHand().clear());
+        assertThrows(IllegalArgumentException.class, () -> new Hand(null, null, -1),
+                "Negative bet must be rejected");
+
         hand.hit(new Card('D', "A"));
         assertEquals(12, hand.getScore());
         assertFalse(hand.isSoft());

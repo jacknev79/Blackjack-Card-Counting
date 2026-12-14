@@ -40,23 +40,23 @@ import java.util.concurrent.Callable;
                 Main.TrainCommand.class
         }
 )
-public class Main implements Callable<Integer> {
+public final class Main implements Callable<Integer> {
 
     @Mixin
-    TableRulesMixin tableRules = new TableRulesMixin();
+    private TableRulesMixin tableRules = new TableRulesMixin();
 
     @Mixin
-    CountingAndBettingMixin countingAndBetting = new CountingAndBettingMixin();
+    private CountingAndBettingMixin countingAndBetting = new CountingAndBettingMixin();
 
     @Mixin
-    SimulationMixin simulation = new SimulationMixin();
+    private SimulationMixin simulation = new SimulationMixin();
 
     @Option(names = "--sweep-pen", converter = SweepPenetrationConverter.class,
             description = "Comma-separated penetration percentages to sweep (e.g. 60,70,75,80).")
-    List<Double> sweepPen;
+    private List<Double> sweepPen;
 
     @Option(names = "--train", description = "Launch interactive card-counting trainer mode.")
-    boolean trainMode;
+    private boolean trainMode;
 
     record CliOptions(
             GameConfig config,
@@ -64,7 +64,11 @@ public class Main implements Callable<Integer> {
             Path jsonPath,
             List<Double> sweepPen,
             boolean trainMode
-    ) {}
+    ) {
+        CliOptions {
+            sweepPen = (sweepPen != null) ? List.copyOf(sweepPen) : null;
+        }
+    }
 
     public static void main(String[] args) {
         int exitCode = execute(args);
@@ -290,10 +294,10 @@ public class Main implements Callable<Integer> {
             exitCodeOnInvalidInput = 1,
             exitCodeOnExecutionException = 1
     )
-    static class SimCommand implements Callable<Integer> {
-        @Mixin TableRulesMixin tableRules = new TableRulesMixin();
-        @Mixin CountingAndBettingMixin countingAndBetting = new CountingAndBettingMixin();
-        @Mixin SimulationMixin simulation = new SimulationMixin();
+    static final class SimCommand implements Callable<Integer> {
+        @Mixin private TableRulesMixin tableRules = new TableRulesMixin();
+        @Mixin private CountingAndBettingMixin countingAndBetting = new CountingAndBettingMixin();
+        @Mixin private SimulationMixin simulation = new SimulationMixin();
 
         CliOptions toCliOptions() {
             GameConfig config = buildValidatedConfig(tableRules, countingAndBetting, simulation, false);
@@ -313,15 +317,15 @@ public class Main implements Callable<Integer> {
             exitCodeOnInvalidInput = 1,
             exitCodeOnExecutionException = 1
     )
-    static class SweepCommand implements Callable<Integer> {
-        @Mixin TableRulesMixin tableRules = new TableRulesMixin();
-        @Mixin CountingAndBettingMixin countingAndBetting = new CountingAndBettingMixin();
-        @Mixin SimulationMixin simulation = new SimulationMixin();
+    static final class SweepCommand implements Callable<Integer> {
+        @Mixin private TableRulesMixin tableRules = new TableRulesMixin();
+        @Mixin private CountingAndBettingMixin countingAndBetting = new CountingAndBettingMixin();
+        @Mixin private SimulationMixin simulation = new SimulationMixin();
 
         @Option(names = {"--penetrations", "--sweep-pen"}, required = true,
                 converter = SweepPenetrationConverter.class,
                 description = "Comma-separated penetration percentages to evaluate (e.g. 60,70,75,80).")
-        List<Double> penetrations;
+        private List<Double> penetrations;
 
         CliOptions toCliOptions() {
             GameConfig config = buildValidatedConfig(tableRules, countingAndBetting, simulation, false);
@@ -341,9 +345,9 @@ public class Main implements Callable<Integer> {
             exitCodeOnInvalidInput = 1,
             exitCodeOnExecutionException = 1
     )
-    static class TrainCommand implements Callable<Integer> {
-        @Mixin TableRulesMixin tableRules = new TableRulesMixin();
-        @Mixin CountingAndBettingMixin countingAndBetting = new CountingAndBettingMixin();
+    static final class TrainCommand implements Callable<Integer> {
+        @Mixin private TableRulesMixin tableRules = new TableRulesMixin();
+        @Mixin private CountingAndBettingMixin countingAndBetting = new CountingAndBettingMixin();
 
         CliOptions toCliOptions() {
             GameConfig config = buildValidatedConfig(tableRules, countingAndBetting, null, true);
@@ -356,32 +360,32 @@ public class Main implements Callable<Integer> {
         }
     }
 
-    static class TableRulesMixin {
+    static final class TableRulesMixin {
         @Option(names = {"--shoe", "-s"}, defaultValue = "6",
                 description = "Number of 52-card decks per shoe (default: ${DEFAULT-VALUE}).")
-        int shoeSize = 6;
+        private int shoeSize = 6;
 
-        double deckPenetrationPct = 75.0;
-        Double cutDecksOverride = null;
+        private double deckPenetrationPct = 75.0;
+        private Double cutDecksOverride = null;
 
         @Option(names = {"--penetration-pct", "-pen"},
                 description = "Percentage of the shoe dealt before reshuffling, in (0, 100] (default: 75.0).")
-        void setDeckPenetrationPct(double pct) {
+        private void setDeckPenetrationPct(double pct) {
             this.deckPenetrationPct = pct;
             this.cutDecksOverride = null;
         }
 
         @Option(names = "--cut-decks",
                 description = "Decks remaining behind the cut card (overrides --penetration-pct).")
-        void setCutDecks(double cutDecks) {
+        private void setCutDecks(double cutDecks) {
             this.cutDecksOverride = cutDecks;
         }
 
-        boolean earlySurrender = false;
-        boolean lateSurrender = false;
+        private boolean earlySurrender = false;
+        private boolean lateSurrender = false;
 
         @Option(names = {"--late-surrender", "-lsurr"}, description = "Enable Late Surrender.")
-        void setLateSurrender(boolean enabled) {
+        private void setLateSurrender(boolean enabled) {
             if (enabled) {
                 this.lateSurrender = true;
                 this.earlySurrender = false;
@@ -389,7 +393,7 @@ public class Main implements Callable<Integer> {
         }
 
         @Option(names = {"--early-surrender", "-esurr"}, description = "Enable Early Surrender.")
-        void setEarlySurrender(boolean enabled) {
+        private void setEarlySurrender(boolean enabled) {
             if (enabled) {
                 this.earlySurrender = true;
                 this.lateSurrender = false;
@@ -397,158 +401,158 @@ public class Main implements Callable<Integer> {
         }
 
         @Option(names = "--no-surrender", description = "Disable both Early and Late Surrender (default).")
-        void setNoSurrender(boolean enabled) {
+        private void setNoSurrender(boolean enabled) {
             if (enabled) {
                 this.earlySurrender = false;
                 this.lateSurrender = false;
             }
         }
 
-        boolean hitSoft17 = false;
+        private boolean hitSoft17 = false;
 
         @Option(names = {"--hit-soft-17", "-h17"}, description = "Dealer hits Soft 17 (H17).")
-        void setHitSoft17(boolean enabled) {
+        private void setHitSoft17(boolean enabled) {
             if (enabled) this.hitSoft17 = true;
         }
 
         @Option(names = {"--stand-soft-17", "-s17"}, description = "Dealer stands on Soft 17 (S17, default).")
-        void setStandSoft17(boolean enabled) {
+        private void setStandSoft17(boolean enabled) {
             if (enabled) this.hitSoft17 = false;
         }
 
-        boolean doubleAfterSplit = false;
+        private boolean doubleAfterSplit = false;
 
         @Option(names = "--das", description = "Allow Double After Split (DAS).")
-        void setDas(boolean enabled) {
+        private void setDas(boolean enabled) {
             if (enabled) this.doubleAfterSplit = true;
         }
 
         @Option(names = "--no-das", description = "Disallow Double After Split (NDAS, default).")
-        void setNoDas(boolean enabled) {
+        private void setNoDas(boolean enabled) {
             if (enabled) this.doubleAfterSplit = false;
         }
 
         @Option(names = {"--max-splits", "-ms"}, defaultValue = "0",
                 description = "Maximum hands per seat after splitting; 0 = unlimited (default: ${DEFAULT-VALUE}).")
-        int maxSplits = 0;
+        private int maxSplits = 0;
 
-        boolean resplitAces = false;
+        private boolean resplitAces = false;
 
         @Option(names = "--rsa", description = "Allow resplitting Aces (RSA).")
-        void setRsa(boolean enabled) {
+        private void setRsa(boolean enabled) {
             if (enabled) this.resplitAces = true;
         }
 
         @Option(names = "--no-rsa", description = "Disallow resplitting Aces (default).")
-        void setNoRsa(boolean enabled) {
+        private void setNoRsa(boolean enabled) {
             if (enabled) this.resplitAces = false;
         }
 
-        boolean hitSplitAces = false;
+        private boolean hitSplitAces = false;
 
         @Option(names = {"--hit-split-aces", "-hsa"}, description = "Allow hitting split Aces.")
-        void setHitSplitAces(boolean enabled) {
+        private void setHitSplitAces(boolean enabled) {
             if (enabled) this.hitSplitAces = true;
         }
 
         @Option(names = "--no-hit-split-aces", description = "Restrict split Aces to one card (default).")
-        void setNoHitSplitAces(boolean enabled) {
+        private void setNoHitSplitAces(boolean enabled) {
             if (enabled) this.hitSplitAces = false;
         }
 
         @Option(names = "--strict-rank-split",
                 description = "Require identical rank labels to split 10-value pairs (e.g. K+K only).")
-        boolean strictRankSplit = false;
+        private boolean strictRankSplit = false;
 
         @Option(names = "--double-on", defaultValue = "any", converter = DoubleRuleConverter.class,
                 description = "Allowed double-down totals: any, 9-11, or 10-11 (default: ${DEFAULT-VALUE}).")
-        GameConfig.DoubleRule doubleRule = GameConfig.DoubleRule.ANY;
+        private GameConfig.DoubleRule doubleRule = GameConfig.DoubleRule.ANY;
 
         @Option(names = {"--bj-payout", "-bjp"}, defaultValue = "3:2", converter = BlackjackPayoutConverter.class,
                 description = "Natural Blackjack payout ratio: 3:2, 6:5, or 1:1 (default: ${DEFAULT-VALUE}).")
-        GameConfig.BlackjackPayout blackjackPayout = GameConfig.BlackjackPayout.THREE_TO_TWO;
+        private GameConfig.BlackjackPayout blackjackPayout = GameConfig.BlackjackPayout.THREE_TO_TWO;
 
         @Option(names = "--burn", defaultValue = "0",
                 description = "Number of unseen cards burned at the start of each shoe (default: ${DEFAULT-VALUE}).")
-        int burnCards = 0;
+        private int burnCards = 0;
 
         @Option(names = "--csm",
                 description = "Enable Continuous Shuffling Machine mode (reshuffles every round).")
-        boolean csm = false;
+        private boolean csm = false;
     }
 
-    static class CountingAndBettingMixin {
+    static final class CountingAndBettingMixin {
         @Option(names = "--count-system", defaultValue = "hilo", converter = CountingSystemConverter.class,
                 description = "Card-counting system: hilo, ko, hiopt1, hiopt2, omega2, halves, or zen (default: ${DEFAULT-VALUE}).")
-        CountingSystem countingSystem = CountingSystem.HILO;
+        private CountingSystem countingSystem = CountingSystem.HILO;
 
         @Option(names = "--min-bet", defaultValue = "25",
                 description = "Minimum wager at TC <= 0 for linear spread (default: ${DEFAULT-VALUE}).")
-        int minBet = 25;
+        private int minBet = 25;
 
         @Option(names = "--bet-per-tc", defaultValue = "100",
                 description = "Linear wager step per True Count unit (default: ${DEFAULT-VALUE}).")
-        int betPerTc = 100;
+        private int betPerTc = 100;
 
         @Option(names = "--max-bet", defaultValue = "0",
                 description = "Maximum linear wager cap; 0 = uncapped (default: ${DEFAULT-VALUE}).")
-        int maxBet = 0;
+        private int maxBet = 0;
 
         @Option(names = "--ramp",
                 description = "Explicit floor-indexed bet ramp, e.g. \"0:25,1:100,2:200,4:400\" (overrides linear spread).")
-        String rampSpec;
+        private String rampSpec;
 
         @Option(names = "--table-max", defaultValue = "0",
                 description = "Table maximum single-hand wager; 0 = uncapped (default: ${DEFAULT-VALUE}).")
-        int tableMax = 0;
+        private int tableMax = 0;
 
         @Option(names = "--bankroll",
                 description = "Optional bankroll for theoretical Risk of Ruin (RoR) calculation.")
-        Double bankroll;
+        private Double bankroll;
 
         @Option(names = "--seed",
                 description = "Optional deterministic RNG seed for reproducible runs.")
-        Long seed;
+        private Long seed;
 
         @Option(names = "--wong-in",
                 description = "True Count threshold to enter a shoe (sit out below this TC).")
-        Integer wongInTc;
+        private Integer wongInTc;
 
         @Option(names = "--wong-out",
                 description = "True Count threshold at or below which to sit out.")
-        Integer wongOutTc;
+        private Integer wongOutTc;
 
         @Option(names = "--no-split-tens",
                 description = "Anti-heat cover: suppress 10,10 vs 5/6 split deviations.")
-        boolean noSplitTens = false;
+        private boolean noSplitTens = false;
 
         @Option(names = "--no-insurance",
                 description = "Anti-heat cover: never purchase Insurance.")
-        boolean noInsurance = false;
+        private boolean noInsurance = false;
 
         @Option(names = "--max-bet-jump", defaultValue = "0.0",
                 description = "Anti-heat cover: cap round-over-round bet jump multiplier (0 = off, or >= 1.0).")
-        double maxBetJump = 0.0;
+        private double maxBetJump = 0.0;
 
         @Option(names = "--no-raise-after-loss",
                 description = "Anti-heat cover: do not raise bet after a losing round.")
-        boolean noRaiseAfterLoss = false;
+        private boolean noRaiseAfterLoss = false;
 
         @Option(names = "--no-drop-after-win",
                 description = "Anti-heat cover: do not lower bet after a winning round.")
-        boolean noDropAfterWin = false;
+        private boolean noDropAfterWin = false;
 
-        String deviationsPreset = "i18";
+        private String deviationsPreset = "i18";
 
         @Option(names = "--deviations",
                 description = "Comma-separated built-in deviation presets: i18 (default), fab4, none, or custom classpath preset.")
-        void setDeviationsPreset(String preset) {
+        private void setDeviationsPreset(String preset) {
             this.deviationsPreset = preset;
         }
 
         @Option(names = "--no-deviations",
                 description = "Disable all True Count playing, surrender, and insurance deviations (pure Basic Strategy).")
-        void setNoDeviations(boolean enabled) {
+        private void setNoDeviations(boolean enabled) {
             if (enabled) {
                 this.deviationsPreset = "none";
             }
@@ -556,55 +560,55 @@ public class Main implements Callable<Integer> {
 
         @Option(names = "--deviations-file",
                 description = "Path to a custom .deviations file layered on top of active --deviations presets.")
-        Path deviationsFile;
+        private Path deviationsFile;
 
         @Option(names = {"--deviation", "--dev"},
                 description = "Add, override, or disable (:OFF) an inline deviation rule (repeatable, e.g. '16v8:7+:S', 'A,8v4>=3:D', '12v4:OFF').")
-        List<String> inlineDeviations = new ArrayList<>();
+        private List<String> inlineDeviations = new ArrayList<>();
     }
 
-    static class SimulationMixin {
+    static final class SimulationMixin {
         @Option(names = {"--players", "-p"}, defaultValue = "1",
                 description = "Number of card-counting bot seats (default: ${DEFAULT-VALUE}).")
-        int numPlayers = 1;
+        private int numPlayers = 1;
 
         @Option(names = {"--dummy", "-d"}, defaultValue = "4",
                 description = "Number of casual non-counting dummy bot seats (default: ${DEFAULT-VALUE}).")
-        int numDummy = 4;
+        private int numDummy = 4;
 
         @Option(names = {"--games", "-g"}, defaultValue = "1000000",
                 description = "Number of shoes (or CSM sessions) to simulate (default: ${DEFAULT-VALUE}).")
-        int numGames = 1_000_000;
+        private int numGames = 1_000_000;
 
         @Option(names = "--csv", description = "Export simulation results to the specified CSV file.")
-        Path csvPath;
+        private Path csvPath;
 
         @Option(names = "--json", description = "Export simulation results to the specified JSON file.")
-        Path jsonPath;
+        private Path jsonPath;
     }
 
-    static class DoubleRuleConverter implements ITypeConverter<GameConfig.DoubleRule> {
+    private static final class DoubleRuleConverter implements ITypeConverter<GameConfig.DoubleRule> {
         @Override
         public GameConfig.DoubleRule convert(String value) {
             return GameConfig.DoubleRule.fromCli(value);
         }
     }
 
-    static class BlackjackPayoutConverter implements ITypeConverter<GameConfig.BlackjackPayout> {
+    private static final class BlackjackPayoutConverter implements ITypeConverter<GameConfig.BlackjackPayout> {
         @Override
         public GameConfig.BlackjackPayout convert(String value) {
             return GameConfig.BlackjackPayout.fromCli(value);
         }
     }
 
-    static class CountingSystemConverter implements ITypeConverter<CountingSystem> {
+    private static final class CountingSystemConverter implements ITypeConverter<CountingSystem> {
         @Override
         public CountingSystem convert(String value) {
             return CountingSystem.fromCli(value);
         }
     }
 
-    static class SweepPenetrationConverter implements ITypeConverter<List<Double>> {
+    private static final class SweepPenetrationConverter implements ITypeConverter<List<Double>> {
         @Override
         public List<Double> convert(String spec) {
             if (spec == null || spec.isBlank()) {

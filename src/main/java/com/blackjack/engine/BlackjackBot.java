@@ -16,10 +16,8 @@ import com.blackjack.strategy.StrategyEngine;
  */
 public class BlackjackBot extends Player {
     private final int botId;
-    /** Rule-adapted strategy tables injected into this bot. */
-    protected final BlackjackStrategyLoader strategy;
-    /** Wagering and insurance policy composed into this seat. */
-    protected final BettingPolicy bettingPolicy;
+    private final BlackjackStrategyLoader strategy;
+    private final BettingPolicy bettingPolicy;
     private int lastRoundBet = 0;
     private double lastRoundNet = 0.0;
     private boolean sittingOut = false;
@@ -52,7 +50,14 @@ public class BlackjackBot extends Player {
      * @param bettingPolicy wagering and insurance policy
      */
     protected BlackjackBot(int id, BlackjackStrategyLoader strategy, BettingPolicy bettingPolicy) {
-        super("BlackjackBot" + id);
+        this(id, "BlackjackBot" + id, strategy, bettingPolicy);
+    }
+
+    /**
+     * Constructs a named bot with an injected {@link BlackjackStrategyLoader} and {@link BettingPolicy}.
+     */
+    protected BlackjackBot(int id, String name, BlackjackStrategyLoader strategy, BettingPolicy bettingPolicy) {
+        super(name);
         if (strategy == null) {
             throw new IllegalArgumentException("BlackjackStrategyLoader must not be null");
         }
@@ -62,6 +67,14 @@ public class BlackjackBot extends Player {
         this.botId = id;
         this.strategy = strategy;
         this.bettingPolicy = bettingPolicy;
+    }
+
+    protected final BlackjackStrategyLoader strategy() {
+        return strategy;
+    }
+
+    protected final BettingPolicy bettingPolicy() {
+        return bettingPolicy;
     }
 
     /**
@@ -78,8 +91,8 @@ public class BlackjackBot extends Player {
     public void play(Dealer dealer) {
         int upcard = dealer.upCard();
         GameConfig config = dealer.getConfig();
-        for (int i = 0; i < hands.size(); i++) {
-            Hand hand = hands.get(i);
+        for (int i = 0; i < getHandCount(); i++) {
+            Hand hand = getHand(i);
             while (hand.getScore() < 21) {
                 // Split Aces receive 1 card only unless --hit-split-aces is enabled (may still resplit if --rsa)
                 if (hand.isSplitAces() && !config.hitSplitAces()) {
@@ -155,13 +168,13 @@ public class BlackjackBot extends Player {
     }
 
     public void checkSurrender(Dealer dealer) {
-        if (hands.isEmpty()) return;
-        Hand initialHand = hands.getFirst();
+        if (getHandCount() == 0) return;
+        Hand initialHand = getHand(0);
         if (StrategyEngine.shouldSurrender(
-                strategy, initialHand, hands.size(), dealer.upCard(),
+                strategy, initialHand, getHandCount(), dealer.upCard(),
                 dealer.getTrueCount(), isSplittable(initialHand), isCountingBot())) {
-            this.winnings -= 0.5 * initialHand.getBet();
-            hands.clear();
+            adjustWinnings(-0.5 * initialHand.getBet());
+            finishRound();
         }
     }
 
@@ -169,7 +182,7 @@ public class BlackjackBot extends Player {
         GameConfig config = dealer.getConfig();
         return isSplittable(hand, config)
                 && isWithinSplitLimit(config)
-                && dealer.deck.size() >= 2;
+                && dealer.getCardsRemaining() >= 2;
     }
 
     boolean isSplittable(Hand hand) {
@@ -179,7 +192,7 @@ public class BlackjackBot extends Player {
     boolean isSplittable(Hand hand, GameConfig config) {
         if (hand == null || hand.getHole() == null || hand.getCard() == null) return false;
         if (hand.isSplitAces() && !config.resplitAces()) return false;
-        return hand.getHand().size() == 2 && matchesSplitPair(hand, config);
+        return hand.size() == 2 && matchesSplitPair(hand, config);
     }
 
     boolean isSoft(Hand hand) {

@@ -13,7 +13,7 @@ import java.util.random.RandomGenerator;
  * Composes a {@link CasualPolicy} for pseudo-random wagering/deviations and delegates
  * basic-strategy decisions to {@link StrategyEngine} with {@code useDeviations = false}.
  */
-public class DummyBot extends BlackjackBot {
+public final class DummyBot extends BlackjackBot {
     private static final double DEFAULT_RANDOM_PLAY_PROBABILITY = 0.25;
     private static final int MAX_SPLIT_HANDS = 4;
 
@@ -36,13 +36,16 @@ public class DummyBot extends BlackjackBot {
     }
 
     public DummyBot(int id, RandomGenerator random, double randomPlayProbability, BlackjackStrategyLoader strategy) {
-        this(id, validateProbability(randomPlayProbability), new CasualPolicy(random, randomPlayProbability), strategy);
+        this(normalizeId(id), validateProbability(randomPlayProbability), new CasualPolicy(random, randomPlayProbability), strategy);
     }
 
-    private DummyBot(int id, double unusedValidatedProb, CasualPolicy policy, BlackjackStrategyLoader strategy) {
-        super(id < 0 ? id : (id == 0 ? -1 : -id), strategy, policy);
+    private DummyBot(int normalizedId, double unusedValidatedProb, CasualPolicy policy, BlackjackStrategyLoader strategy) {
+        super(normalizedId, "DummyBot" + normalizedId, strategy, policy);
         this.casualPolicy = policy;
-        this.name = "DummyBot" + getBotId();
+    }
+
+    private static int normalizeId(int id) {
+        return id < 0 ? id : (id == 0 ? -1 : -id);
     }
 
     private static double validateProbability(double randomPlayProbability) {
@@ -62,14 +65,14 @@ public class DummyBot extends BlackjackBot {
         int upcard = dealer.upCard();
         GameConfig config = dealer.getConfig();
 
-        for (int i = 0; i < hands.size(); i++) {
-            Hand hand = hands.get(i);
+        for (int i = 0; i < getHandCount(); i++) {
+            Hand hand = getHand(i);
 
             while (hand.getScore() < 21) {
                 if (hand.isSplitAces() && !config.hitSplitAces()) {
                     if (config.resplitAces() && canSplit(hand, dealer)) {
                         split(hand, dealer.takeCard(), dealer.takeCard());
-                        hand = hands.get(i);
+                        hand = getHand(i);
                         continue;
                     }
                     break;
@@ -79,7 +82,7 @@ public class DummyBot extends BlackjackBot {
                     byte randomAction = chooseRandomMove(hand, dealer);
                     if (randomAction == BlackjackStrategyLoader.ACTION_SPLIT) {
                         split(hand, dealer.takeCard(), dealer.takeCard());
-                        hand = hands.get(i);
+                        hand = getHand(i);
                         continue;
                     }
                     if (!executeAction(hand, dealer, randomAction, config)) {
@@ -90,10 +93,10 @@ public class DummyBot extends BlackjackBot {
 
                 // Basic strategy ONLY — delegates to StrategyEngine with useDeviations = false
                 byte action = StrategyEngine.recommendAction(
-                        strategy, hand, upcard, 0, canSplit(hand, dealer), false);
+                        strategy(), hand, upcard, 0, canSplit(hand, dealer), false);
                 if (action == BlackjackStrategyLoader.ACTION_SPLIT) {
                     split(hand, dealer.takeCard(), dealer.takeCard());
-                    hand = hands.get(i);
+                    hand = getHand(i);
                     continue;
                 }
                 if (!executeAction(hand, dealer, action, config)) {
@@ -107,7 +110,7 @@ public class DummyBot extends BlackjackBot {
         boolean canDouble = canDoubleHand(hand, dealer.getConfig());
         boolean canSplitNow = canSplit(hand, dealer);
         int count = 2 + (canDouble ? 1 : 0) + (canSplitNow ? 1 : 0);
-        int choice = casualPolicy.rng().nextInt(count);
+        int choice = casualPolicy.chooseRandomIndex(count);
         if (choice == 0) return BlackjackStrategyLoader.ACTION_HIT;
         if (choice == 1) return BlackjackStrategyLoader.ACTION_STAND;
         if (choice == 2) return canDouble ? BlackjackStrategyLoader.ACTION_DOUBLE : BlackjackStrategyLoader.ACTION_SPLIT;
@@ -121,13 +124,13 @@ public class DummyBot extends BlackjackBot {
                 ? Math.min(MAX_SPLIT_HANDS, config.maxSplits())
                 : MAX_SPLIT_HANDS;
         return isSplittable(hand, config)
-                && hands.size() < effectiveMaxSplits
-                && dealer.deck.size() >= 2;
+                && getHandCount() < effectiveMaxSplits
+                && dealer.getCardsRemaining() >= 2;
     }
 
     @Override
     public void checkSurrender(Dealer dealer) {
-        if (hands.isEmpty()) return;
+        if (getHandCount() == 0) return;
         if (casualPolicy.shouldPlayRandomly()) {
             return;
         }

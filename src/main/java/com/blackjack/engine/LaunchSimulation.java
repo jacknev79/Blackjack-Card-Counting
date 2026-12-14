@@ -24,7 +24,7 @@ import java.util.random.RandomGeneratorFactory;
  * aggregates per-game winnings and {@link SimulationStats}, and outputs risk metrics,
  * True Count breakdowns, penetration sweeps, and CSV/JSON exports.
  */
-public class LaunchSimulation {
+public final class LaunchSimulation {
 
     public record SimulationResult(
             GameConfig config,
@@ -38,7 +38,11 @@ public class LaunchSimulation {
             SimulationStats.RiskMetrics perBotMetrics,
             SimulationStats.RiskMetrics pooledTableMetrics,
             SimulationStats stats
-    ) {}
+    ) {
+        public SimulationResult {
+            stats = (stats != null) ? stats.copy() : null;
+        }
+    }
 
     private static final RandomGeneratorFactory<RandomGenerator> FAST_RNG_FACTORY =
             RandomGeneratorFactory.of("Xoshiro256PlusPlus");
@@ -136,7 +140,7 @@ public class LaunchSimulation {
                     if (gameWinnings < acc.lowestWinnings) {
                         acc.lowestWinnings = gameWinnings;
                     }
-                    acc.stats.merge(game.getStats());
+                    acc.stats.merge(game.statsInternal());
                 }
             }));
         }
